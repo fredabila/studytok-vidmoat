@@ -104,6 +104,7 @@ export function shell({ title, description, image, imageAlt = '', imageSize = nu
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="${FONTS}">
+  <link rel="stylesheet" href="/design.css">
   <link rel="stylesheet" href="/watch.css">
   ${ld ? `<script type="application/ld+json">${jsonLd(ld)}</script>` : ''}
 </head>
@@ -182,12 +183,14 @@ export function watchPage(v, { url, ref = null, playerOrigin, notes = null, ogIm
   const f = formatOf(v.format);
   const body = `${brand(home)}
 <main class="watch" data-video="${e(v.id)}" data-player-origin="${e(playerOrigin)}">
+  <header class="lesson-intro">
   <div class="pills">
     ${v.unitTitle ? `<span class="unit-pill"><span class="dot"></span>${e(v.unitTitle)}</span>` : ''}
     <span class="fmt-badge">${e(f.tag || f.name)}</span>
   </div>
   <h1 class="title">${e(title)}</h1>
   <p class="hook">${e(description)}</p>
+  </header>
   <section class="stage" aria-label="Lesson video">
     ${v.poster ? `<img class="poster" src="${e(image)}" alt="" decoding="async">` : ''}
     <div class="player-host"></div>
@@ -201,6 +204,7 @@ export function watchPage(v, { url, ref = null, playerOrigin, notes = null, ogIm
     </div>
     <div class="bar"></div>
   </section>
+  <div class="lesson-details">
   ${ref ? `<p class="shared-by mono">Shared by member #${ref}</p>` : ''}
   ${notesHtml(notes)}
   <section class="cta">
@@ -208,6 +212,7 @@ export function watchPage(v, { url, ref = null, playerOrigin, notes = null, ogIm
     <p>Short narrated study videos written for your course, level and exam. Free to start.</p>
     <a class="btn primary" href="${e(home)}">Get lessons for your own syllabus</a>
   </section>
+  </div>
 </main>
 <script type="module" src="/watch.js"></script>`;
   const site = (() => { try { return new URL(url).origin; } catch { return SITE_URL; } })();
