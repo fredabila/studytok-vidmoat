@@ -106,18 +106,22 @@ function validateWho() {
 }
 
 function showStep(n) {
-  if (n === 2 && ob.step === 1 && !validateWho()) return;
   $('#onboard').dataset.dir = n < ob.step ? 'back' : n > ob.step ? 'next' : ''; // which way the step slides in
   ob.step = n;
   $$('#onboard .step').forEach((s) => { s.hidden = s.dataset.step !== String(n); });
   $$('#onboard [data-step-action]').forEach((b) => { b.hidden = b.dataset.stepAction !== String(n); });
   $('.ob-progress i').style.width = `${(n / 3) * 100}%`;
   $('.ob-progress').setAttribute('aria-valuenow', String(n));
+  $('#ob-step-name').textContent = ['1 of 3 · Learner', '2 of 3 · Studies', '3 of 3 · Your feed'][n - 1];
   $('.ob-back').hidden = n === 1;
+  const heading = $(`#onboard [data-step="${n}"] :is(h1,h2)`);
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
   $('.ob-body').scrollTo(0, 0);
 }
 
 function renderLevels() {
+  $('#ob-continue').disabled = !ob.level;
   $('#levels').replaceChildren(...cfg.levels.map((l) => el('button', {
     type: 'button', class: 'level-card', role: 'radio', 'aria-checked': String(ob.level === l.id), onclick: () => chooseLevel(l.id),
   }, el('span', { class: 'emoji', 'aria-hidden': 'true' }, l.emoji), el('strong', {}, l.label), el('small', {}, LEVEL_INFO[l.id] || ''))));
@@ -156,29 +160,38 @@ function openWorldsPicker(where = 'profile') {
       try { await patchMe({ worlds: [...chosen], worldsOff: off }); me = (await api('GET', '/api/me')).user; closeSheet(); renderSettingsList(); toast(chosen.size ? 'Saved. New lessons will pick it up.' : 'Saved.'); } catch { toast("Couldn't save that."); }
     } }, 'Save')));
 }
-function renderTopics() {
-  $('#topics').replaceChildren(...cfg.topics.map((t) => {
+function renderTopics(box = $('#topics')) {
+  box.replaceChildren(...cfg.topics.map((t) => {
     const b = el('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(ob.interests.has(t.id)) }, `${t.emoji} ${t.label}`);
     b.style.setProperty('--accent', t.accent);
     b.onclick = () => {
       ob.interests.has(t.id) ? ob.interests.delete(t.id) : ob.interests.add(t.id);
       b.setAttribute('aria-pressed', String(ob.interests.has(t.id)));
+      if (box.id === 'interest-review') renderTopics();
       updateStart();
     };
     return b;
   }));
 }
 
-async function chooseLevel(id) {
+function chooseLevel(id) {
   ob.level = id;
-  renderLevels();
+  $('#ob-continue').disabled = false;
+  $$('#levels [role=radio]').forEach((b, i) => b.setAttribute('aria-checked', String(cfg.levels[i].id === id)));
+}
+function openStudyDetails() {
+  if (!ob.level || !validateWho()) return;
+  const id = ob.level;
   const form = $('#details');
   $$('[data-hide-for]', form).forEach((f) => { f.hidden = f.dataset.hideFor.split(' ').includes(id); });
+  $('#details .ob-title').textContent = id === 'lifelong' ? 'What interests you?' : 'What are you studying?';
+  $('#details .lead').textContent = id === 'lifelong' ? 'Pick a few topics for your first lessons.' : 'Enter a subject or course to find units for your feed.';
+  $('[data-step-action="2"]').textContent = id === 'lifelong' ? 'Review my topics' : 'Find my syllabus';
   const school = SCHOOL_LEVELS.has(id);
   $('[data-label-program]').textContent = school ? 'Subjects' : 'Course or program';
   form.program.placeholder = school ? 'e.g. Biology, Chemistry, Core Mathematics' : id === 'professional' ? 'e.g. ACCA, CFA Level 1' : 'e.g. BSc Computer Science';
   api('GET', `/api/catalog?level=${encodeURIComponent(id)}`)
-    .then(({ programs }) => $('#programs').replaceChildren(...programs.map((p) => el('option', { value: p.name }))))
+    .then(({ programs }) => { if (ob.level === id) $('#programs').replaceChildren(...programs.map((p) => el('option', { value: p.name }))); })
     .catch(() => {});
   showStep(2);
 }
@@ -267,7 +280,10 @@ function courseHandleBox(p) {
   return box;
 }
 
+let syllabusRun = 0;
+let profileDraft = Promise.resolve();
 async function resolvePart(part, existing, tailor = false) {
+  const run = syllabusRun;
   const block = existing || programBlock(part);
   if (!existing) $('#syllabus').append(block.box);
   block.render({ status: 'loading' });
@@ -276,11 +292,12 @@ async function resolvePart(part, existing, tailor = false) {
   try {
     let { program, researchUnavailable } = await api('POST', '/api/programs/resolve', { profile: { ...ob.profile, level: ob.level, program: part }, tailor });
     if (researchUnavailable && !program) toast('Researching courses needs the Anthropic key on the server.');
-    while (program?.status === 'researching') {
+    while (run === syllabusRun && program?.status === 'researching') {
       block.render(program);
       await sleep(3000);
       program = (await api('GET', `/api/programs/${encodeURIComponent(program.key)}`)).program;
     }
+    if (run !== syllabusRun) return;
     let shown = program;
     if (program?.status === 'failed' && program.fallback) shown = { ...program.fallback, note: "Research didn't finish, so here are the core units instead." };
     if (shown?.units?.length && shown.status !== 'failed') {
@@ -289,6 +306,7 @@ async function resolvePart(part, existing, tailor = false) {
     }
     block.render(shown);
   } catch (err) {
+    if (run !== syllabusRun) return;
     block.render(null);
     toast(`Couldn't look up "${part}": ${err.message}`);
   }
@@ -296,22 +314,38 @@ async function resolvePart(part, existing, tailor = false) {
 }
 
 async function buildSyllabus() {
+  const run = ++syllabusRun;
   ob.programs = [];
   ob.selected = new Set();
   const p = ob.profile;
   const parts = !p.program ? (p.institution ? [''] : [])
     : SCHOOL_LEVELS.has(ob.level) ? p.program.split(/\s*(?:,|;|\band\b|&)\s*/i).filter(Boolean).slice(0, 6) : [p.program];
   $('#syllabus').replaceChildren();
+  const review = $('#interest-review');
+  review.hidden = Boolean(parts.length);
+  if (!parts.length) {
+    if (!ob.interests.size) cfg.topics.slice(0, 4).forEach(t => ob.interests.add(t.id));
+    renderTopics(review);
+  }
+  $('#onboard [data-step="3"] h2').textContent = parts.length ? 'Choose your units' : 'Your starting topics';
   $('#syllabus-lead').textContent = parts.length
     ? "Untick anything you've already mastered. Your feed follows what stays ticked, in order."
-    : 'No course to follow, so your feed will follow your interests. Pick some on the previous step, or start with these.';
-  if (!parts.length && !ob.interests.size) cfg.topics.slice(0, 4).forEach((t) => ob.interests.add(t.id));
+    : 'These topics will shape your first lessons. Select the ones you want to keep.';
+  if (!parts.length) renderTopics();
   updateStart();
   await Promise.all(parts.map((part) => resolvePart(part)));
-  if (!ob.selected.size && !ob.interests.size) cfg.topics.slice(0, 4).forEach((t) => ob.interests.add(t.id));
+  if (run !== syllabusRun) return;
+  if (parts.length && !ob.programs.length && !ob.interests.size) {
+    cfg.topics.slice(0, 4).forEach(t => ob.interests.add(t.id));
+    review.hidden = false;
+    $('#syllabus-lead').textContent = 'Choose topics to start with while your course is unavailable.';
+    renderTopics(review);
+    renderTopics();
+  }
   updateStart();
   // Save a draft now so the first videos start generating while the student reads the list.
-  api('POST', '/api/profile', { ...profileBody(), draft: true }).catch(() => {});
+  const draft = { ...profileBody(), draft: true };
+  profileDraft = profileDraft.then(() => run === syllabusRun && api('POST', '/api/profile', draft)).catch(() => {});
 }
 
 function profileBody() {
@@ -344,7 +378,8 @@ async function runOnboarding(prefill) {
   document.body.classList.add('onboarding');
   showStep(1);
 
-  $('.ob-back').onclick = () => showStep(Math.max(1, ob.step - 1));
+  $('#ob-continue').onclick = openStudyDetails;
+  $('.ob-back').onclick = () => { syllabusRun++; showStep(Math.max(1, ob.step - 1)); };
   $('#details').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target;
@@ -354,15 +389,23 @@ async function runOnboarding(prefill) {
     buildSyllabus();
   };
 
-  await new Promise((resolve) => { $('#start').onclick = resolve; });
-  try {
-    await api('POST', '/api/profile', profileBody());
-  } catch (err) {
-    toast(err.message || "Couldn't save your profile.");
-    showStep(1);
-    return runOnboarding({ ...(prefill || {}), profile: profileBody().profile, interests: [...ob.interests] });
-  }
-  me = (await api('GET', '/api/me')).user;
+  await new Promise(resolve => {
+    $('#start').onclick = async () => {
+      syllabusRun++;
+      $('#start').disabled = $('.ob-back').disabled = true;
+      try {
+        await profileDraft;
+        await api('POST', '/api/profile', profileBody());
+        me = (await api('GET', '/api/me')).user;
+        resolve();
+      } catch (err) {
+        toast(err.message || "Couldn't save your profile. Try again.");
+        updateStart();
+      } finally {
+        $('.ob-back').disabled = false;
+      }
+    };
+  });
   // Once per visit, after five in the afternoon: a streak about to lapse gets one gentle nudge.
   try {
     const s = me?.stats;
@@ -388,6 +431,7 @@ const feedEl = () => $('#feed');
 const slideHeight = () => feedEl().clientHeight || window.innerHeight;
 
 function layout(animate = false) {
+  updateLineup?.();
   const h = slideHeight();
   feed.items.forEach((it, i) => { it.el.style.top = `${i * h}px`; it.el.dataset.index = String(i); });
   if (feed.endEl) feed.endEl.style.top = `${feed.items.length * h}px`;
@@ -1150,6 +1194,7 @@ function renderSlide(item) {
   node.dataset.status = d.status;
   node.dataset.id = d.id;
   $('.making-note', node).textContent = d.status === 'ready' ? 'Loading video…' : 'Your lesson is being made.';
+  updateLineup?.();
   const talk = $('.comments', node);
   if (talk) talk.hidden = !me?.can?.comments || d.status !== 'ready' || Boolean(item.moment);
   $('.making-topic', node).textContent = unitLabel(d);
@@ -1401,7 +1446,7 @@ function renderChapters(item) {
     const to = all[all.length - 1].start;
     sendEvent(item.data.id, 'chapter_seek', { from: +(item.lastTime || 0).toFixed(1), to: +to.toFixed(1) });
     item.player.seek(to); // the player pauses on every seek
-    if (!feed.paused && !item.held) item.player.play();
+    if (shouldPlay(item)) item.player.play();
     if (item.watch) item.watch.pauseBy = 'seek';
   };
 }
@@ -1430,7 +1475,7 @@ function stampAnswer(item, choice, correct) {
  */
 function syncPlayers({ light = false } = {}) {
   if (light) {
-    feed.items.forEach((item, i) => { if (item.player) { if (i === feed.active && !feed.paused && view === 'feed' && !feed.covered && !item.held) item.player.play(); else item.player.pause(); } });
+    feed.items.forEach((item, i) => { if (item.player) { if (shouldPlay(item)) item.player.play(); else item.player.pause(); } });
     clearTimeout(feed.syncTimer);
     feed.syncTimer = setTimeout(() => syncPlayers(), Math.max(0, feed.animUntil - performance.now()) + 40);
     return;
@@ -1450,7 +1495,7 @@ function syncPlayers({ light = false } = {}) {
       if (item.el.dataset.status !== 'failed') mountPlayer(item);
     } else unmountPlayer(item);
     if (!item.player) return;
-    if (i === feed.active && !feed.paused && view === 'feed' && !feed.covered && !item.held) item.player.play(); else item.player.pause();
+    if (shouldPlay(item)) item.player.play(); else item.player.pause();
   });
   soundGate(feed.items[feed.active]);
 }
@@ -1568,7 +1613,7 @@ function release(item) {
   item.held = false;
   const box = $('.quiz', item.el);
   box.dataset.held = 'false';
-  if (wasHeld && feed.items[feed.active] === item && !feed.paused && view === 'feed') item.player?.play();
+  if (wasHeld && shouldPlay(item)) item.player?.play();
 }
 function answer(item, i) {
   if (item.answered) return;
@@ -1703,7 +1748,8 @@ async function closeSheet() {
   const cb = sheetOnClose;
   sheetOnClose = null;
   if (cb) await cb();
-  if (view === 'feed' && !feed.paused && !feed.covered) feed.items[feed.active]?.player?.play();
+  const active = feed.items[feed.active];
+  if (active && shouldPlay(active)) active.player?.play();
 }
 
 // ---------------------------------------------------------------------------- activation & paging
@@ -1803,6 +1849,7 @@ function showMastery(item) {
 async function loadMore(count = 3) {
   if (feed.loading) return;
   feed.loading = true;
+  updateLineup?.();
   try {
     const before = feed.items.length;
     const wasOnEnd = feed.active === before;
@@ -1821,6 +1868,7 @@ async function loadMore(count = 3) {
     if (err.status !== 401) { toast("Couldn't load more lessons. Retrying…"); setTimeout(() => loadMore(count), 4000); }
   } finally {
     feed.loading = false;
+    updateLineup?.();
   }
 }
 
@@ -2817,7 +2865,60 @@ async function editStudies() {
   goTo(0, { animate: false });
 }
 
+// Build the lineup from the already-ranked feed, including queued lessons and practice breaks.
+let updateLineup;
+function openLineup() {
+  const grid = el('div', { class: 'lineup-grid' });
+  const status = el('p', { class: 'lineup-status', role: 'status' });
+  const more = el('button', { type: 'button', class: 'btn ghost', onclick: () => loadMore(3) }, 'Load more');
+  const refresh = el('button', { type: 'button', class: 'btn ghost', onclick: async () => {
+    if (feed.loading) return;
+    await refreshView('feed');
+    updateLineup?.();
+  } }, 'Refresh lineup');
+  const panel = el('div', { class: 'lineup' }, status, grid, el('div', { class: 'lineup-actions' }, more, refresh));
+  const cards = new Map();
+  updateLineup = () => {
+    const live = new Set(feed.items);
+    for (const [item, card] of cards) if (!live.has(item)) { card.remove(); cards.delete(item); }
+    feed.items.forEach((item, index) => {
+      const d = item.data, activity = d.game || d.moment || d.recall;
+      let card = cards.get(item);
+      if (!card) {
+        card = el('button', { type: 'button', class: 'lineup-card', onclick: async () => {
+          const slot = feed.items.indexOf(item);
+          if (slot < 0) return;
+          goTo(slot, { animate: false });
+          await closeSheet();
+          feedEl().focus({ preventScroll: true });
+        } }, el('span', { class: 'lineup-art', 'aria-hidden': 'true' }), el('span', { class: 'lineup-copy' }, el('small'), el('strong'), el('span')));
+        cards.set(item, card);
+      }
+      const art = card.firstElementChild;
+      if (d.poster && !art.querySelector('img')) {
+        const img = el('img', { src: d.poster, alt: '', loading: 'lazy', decoding: 'async' });
+        img.onerror = () => img.hidden = true;
+        art.replaceChildren(img);
+      } else if (!d.poster) art.textContent = d.topic?.emoji || (activity ? '✦' : '▷');
+      const [unit, title, meta] = card.lastElementChild.children;
+      unit.textContent = d.unit?.title || d.topic?.label || (activity ? 'Practice' : 'Lesson');
+      title.textContent = d.title || activity?.title || activity?.question || activity?.prompt || d.hook || unit.textContent;
+      const state = d.status === 'generating' ? 'Preparing' : d.status === 'failed' ? 'Unavailable' : index === feed.active ? 'Current' : '';
+      meta.textContent = [state, d.format?.name, d.duration > 0 && Math.round(d.duration) + 's'].filter(Boolean).join(' · ');
+      card.disabled = d.status === 'failed';
+      card.setAttribute('aria-current', index === feed.active ? 'true' : 'false');
+      if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+    });
+    more.disabled = refresh.disabled = feed.loading;
+    status.textContent = feed.loading ? 'Loading lessons…' : !feed.items.length ? 'Your lineup is empty. Refresh to find lessons.' : '';
+  };
+  openSheet('Your lineup', panel, () => { updateLineup = null; $('#app').inert = false; $('#open-lineup').focus({ preventScroll: true }); });
+  $('#app').inert = true;
+  updateLineup();
+  (grid.querySelector('[aria-current="true"]:enabled') || more).focus({ preventScroll: true });
+}
 function wireChrome() {
+  $('#open-lineup').onclick = openLineup;
   $('#open-quill').onclick = () => {
     const active = feed.items[feed.active]?.data;
     openTutor({ lesson: active?.status === 'ready' ? active : null, api, el, openSheet, closeSheet, openVideo, sendEvent });
@@ -2873,37 +2974,7 @@ function wireChrome() {
 }
 
 // ============================================================================ landing
-// Sample cards: one per format, so a new visitor sees how varied the feed is before signing in.
-const SAMPLE_HOOKS = {
-  explain: { topic: 'Biology', accent: '#34d399', hook: 'Why your cells never <em>run out</em> of energy', card: ['Diagram', 'Mitochondrion · ATP cycle'] },
-  mythbust: { topic: 'Physics', accent: '#8fc1ff', hook: 'Drop a <em>hammer</em> and a feather', stamp: 'Myth', card: ['Everyone says', 'Heavier things fall faster'] },
-  rapid: { topic: 'Economics', accent: '#f5b971', hook: '5 things that move <em>exchange rates</em>', card: ['03 / 05', 'Interest rates'] },
-  examdrill: { topic: 'Maths', accent: '#f472b6', hook: 'This one costs <em>marks</em> every year', card: ['Exam question', 'Solve 2x² − 5x − 3 = 0'] },
-  story: { topic: 'History', accent: '#fbbf24', hook: 'In 1665 a university <em>closed its doors</em>', card: ['Chapter 2', '1666 · The year of wonders'] },
-  flashcards: { topic: 'Chemistry', accent: '#a78bfa', hook: 'Say it before it <em>appears</em>', card: ['Question 1 / 4', 'Unit of amount of substance?'] },
-  why: { topic: 'Geography', accent: '#60a5fa', hook: 'Why does it rain <em>more</em> near the equator?', card: ['Because', 'Hot air rises and cools'] },
-  chat: { topic: 'Computer science', accent: '#2dd4bf', hook: 'Is recursion just a <em>loop</em> in disguise?', card: ['Tutor Ama', 'Not quite. Every call gets its own frame…'] },
-  levels: { topic: 'Chemistry', accent: '#a78bfa', hook: 'Entropy for a <em>kid</em>, a student, a professor', card: ['Level 2 · student', 'Disorder, measured in J/K'] },
-  spotmistake: { topic: 'Maths', accent: '#f472b6', hook: 'One step here is <em>wrong</em>. Find it', card: ['Step 3', '= 2x − 5x = 3x'] },
-  tierlist: { topic: 'History', accent: '#fbbf24', hook: 'Ranking the causes of <em>WW1</em>', card: ['S tier', 'Alliance system'] },
-  thisorthat: { topic: 'Biology', accent: '#34d399', hook: 'Mitosis or <em>meiosis</em>?', card: ['This or that', 'Mitosis | Meiosis'] },
-  pov: { topic: 'Biology', accent: '#2dd4bf', hook: 'POV: you are a <em>red blood cell</em>', card: ['You are here', 'Left ventricle → aorta'] },
-  hottake: { topic: 'Economics', accent: '#f5b971', hook: 'GDP is a <em>terrible</em> measure. Hear me out', stamp: 'Hot take', card: ['The point', 'It counts output, not wellbeing'] },
-  countdown: { topic: 'Physics', accent: '#8fc1ff', hook: '3 things that will be on your <em>exam</em>', card: ['03', 'Energy conservation'] },
-  speedrun: { topic: 'Geography', accent: '#60a5fa', hook: 'Plate tectonics in <em>30 seconds</em>', card: ['06 / 06', 'Subduction'] },
-  guess: { topic: 'Space', accent: '#8fc1ff', hook: 'Most students get this <em>wrong</em>', card: ['Guess first', 'Why is the sky dark at night?'] },
-  wyr: { topic: 'Law', accent: '#f472b6', hook: 'Would you rather sue in <em>tort</em> or contract?', card: ['Would you rather', 'Tort · Contract · Depends'] },
-  onething: { topic: 'Physics', accent: '#8fc1ff', hook: 'One thing about <em>falling</em>', card: ['15 seconds', 'Terminal velocity'] },
-  cheatsheet: { topic: 'Maths', accent: '#f472b6', hook: 'Quadratics on <em>one card</em>', card: ['Cheat sheet', 'x = (−b ± √(b² − 4ac)) / 2a'] },
-  predict: { topic: 'Chemistry', accent: '#a78bfa', hook: 'What happens when the <em>sodium</em> hits water?', card: ['What happens next?', 'A · B · C'] },
-  analogy: { topic: 'Computer science', accent: '#2dd4bf', hook: 'A hash map is like a <em>coat check</em>', card: ['Analogy | Real thing', 'Ticket | Key'] },
-  mistakes: { topic: 'Economics', accent: '#f5b971', hook: '3 mistakes that cost <em>marks</em> in elasticity', stamp: '✗ 1', card: ["Don't do this", 'Mixing up % and absolute'] },
-  history: { topic: 'History', accent: '#fbbf24', hook: 'From <em>apples</em> to black holes', card: ['1915', 'General relativity'] },
-  challenge: { topic: 'Maths', accent: '#34d399', hook: 'Ten seconds. <em>Go.</em>', card: ['10 seconds', '17 × 6 = ?'] },
-};
 function renderLanding(notice) {
-  // The page's moving parts (phone, ticker, reveals, quiz) live in landing.js, loaded only here.
-  import('./landing.js').then((m) => m.initLanding($('#landing'), cfg.formats || [], SAMPLE_HOOKS)).catch(() => {});
   const install = $('#ld-install');
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);

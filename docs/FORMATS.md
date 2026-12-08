@@ -147,5 +147,4 @@ sanitizeLesson` checks the format has what it needs (falling back to `explain` o
 3. New lesson fields? Extend `LessonSchema` and `sanitizeLesson` with a fallback.
 4. Add a sample to `lessons/samples.js` and preview it: `npm run preview -- --format=<id>`.
 5. `npm test`: the format suite composes every sample, silent and narrated.
-6. Add a row above and, if the app should show something special, a `SAMPLE_HOOKS` card on the
-   landing page (`public/app.js`).
+6. Add the format to the table above.
