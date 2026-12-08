@@ -158,6 +158,7 @@ test('watchPage carries the lesson share image, robots, notes and VideoObject/Le
   const html = watchPage(ready, { url, playerOrigin: 'https://www.vidmoat.com', notes: NOTES, ogImage: `https://study-graph.com/og/v/${ready.id}.png` });
   assert.ok(html.includes(`<meta property="og:image" content="https://study-graph.com/og/v/${ready.id}.png">`));
   assert.ok(html.includes('<meta property="og:image:width" content="1200">'));
+  assert.ok(html.includes(`<img class="poster" src="${ready.poster}"`));
   assert.ok(html.includes(`<meta name="twitter:image" content="https://study-graph.com/og/v/${ready.id}.png">`));
   assert.ok(html.includes('<meta name="robots" content="index, follow, max-image-preview:large'));
   assert.ok(html.includes('Lesson notes'));
