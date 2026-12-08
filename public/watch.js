@@ -55,7 +55,7 @@ function init() {
     if (!state.held) setState(playing ? 'playing' : state.ended ? 'ended' : 'paused');
     updateQuiz(time);
     // Hold at the end of the question until the viewer answers or skips (never speak the answer first).
-    if (q?.hold != null && !state.answered && !state.held && time >= q.hold && time < q.reveal) {
+    if (q?.hold != null && !q.prediction && !state.answered && !state.held && time >= q.hold && time < q.reveal) {
       state.held = true;
       state.player.pause();
       state.player.seek(q.hold);
@@ -98,6 +98,7 @@ function init() {
     state.answered = true;
     const q = state.item.quiz;
     const correct = i === q.answerIndex;
+    if (q.prediction) state.player.seek(q.reveal);
     quizBox.querySelectorAll('.quiz-opt').forEach((b, k) => {
       b.disabled = true;
       b.classList.toggle('right', k === q.answerIndex);
@@ -111,7 +112,7 @@ function init() {
     if (state.player) {
       // Second tap and on: pause / resume, or replay from the start.
       if (state.held) return;
-      if (state.ended) { state.ended = false; state.answered = false; quizBox.hidden = true; state.player.seek(0); state.player.play(); setState('playing'); return; }
+      if (state.ended) { state.ended = false; state.answered = false; quizBox.hidden = true; state.player.seek(0); state.player.play(); quizBox.querySelector('.quiz-options').replaceChildren(); quizBox.querySelector('.quiz-feedback').textContent = ''; setState('playing'); return; }
       if (state.player.playing) { state.player.pause(); setState('paused'); } else { state.player.play(); setState('playing'); }
       return;
     }

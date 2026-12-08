@@ -2,6 +2,7 @@
 // (api/index.js). Long work (video generation) is handed to waitUntil(), which keeps a Vercel
 // function alive after the response and is a no-op on a normal long-running server.
 
+import { TRAIN_TOSS_ID, trainToss, trainTossDocument } from './lessons/train-toss.js';
 import { waitUntil } from '@vercel/functions';
 import { PACKS, publicPack } from './curriculum/packs.js';
 import { config } from './core/config.js';
@@ -205,7 +206,7 @@ async function route(req, res, url) {
     const ref = refOf(url.searchParams.get('ref'));
     const site = siteOrigin(req);
     const pageUrl = `${site}/v/${watchMatch[1]}`;
-    const v = await db.getVideo(watchMatch[1]);
+    const v = watchMatch[1] === TRAIN_TOSS_ID ? trainToss : await db.getVideo(watchMatch[1]);
     const html = { 'Content-Type': 'text/html; charset=utf-8' };
     if (!v || v.status !== 'ready') return send(res, 404, notFoundPage({ url: pageUrl, ref }), { ...html, 'Cache-Control': 'no-store' });
     // Views of shared pages: one counter per day for the sheet, one per video for ranking.
@@ -217,7 +218,7 @@ async function route(req, res, url) {
   // satori/resvg load only here, so the rest of the API never pays for them.
   const ogMatch = /^\/(?:api\/)?og\/v\/([0-9a-f-]{36})(?:\.png)?$/.exec(path);
   if (req.method === 'GET' && ogMatch) {
-    const v = await db.getVideo(ogMatch[1]);
+    const v = ogMatch[1] === TRAIN_TOSS_ID ? trainToss : await db.getVideo(ogMatch[1]);
     if (!v || v.status !== 'ready') return redirect(res, '/og.png');
     try {
       const { lessonCard } = await import('./core/og.js');
@@ -317,9 +318,9 @@ async function route(req, res, url) {
   }
   const publicVideoMatch = /^\/api\/public\/videos\/([0-9a-f-]{36})$/.exec(path);
   if (req.method === 'GET' && publicVideoMatch) {
-    const v = await db.getVideo(publicVideoMatch[1]);
+    const v = publicVideoMatch[1] === TRAIN_TOSS_ID ? trainToss : await db.getVideo(publicVideoMatch[1]);
     if (!v || v.status !== 'ready') return send(res, 404, { error: 'Not found' });
-    return send(res, 200, { item: publicLesson(v, await db.getDocument(v.id)) }, { 'Cache-Control': 'public, max-age=300' });
+    return send(res, 200, { item: publicLesson(v, v.id === TRAIN_TOSS_ID ? await trainTossDocument() : await db.getDocument(v.id)) }, { 'Cache-Control': 'public, max-age=300' });
   }
 
   if (key === 'GET /api/health') {
@@ -667,8 +668,9 @@ async function route(req, res, url) {
     const { items, pending, credits } = await nextItems(userId, count);
     // Keep generating after the response (serverless) / let it run (long-lived server).
     if (pending.length) waitUntil(Promise.allSettled(pending));
+    const mode = url.searchParams.get('documents');
     const states = await getProgress(userId);
-    return send(res, 200, { items: await Promise.all(items.map((x) => (x.moment ? x.moment : publicVideo(x.video, userId, { why: x.why, pos: x.pos, queuedFor: x.queuedFor, unitMastery: x.video.unitId && states[x.video.unitId] ? mastery(states[x.video.unitId]) : 0 })))), credits: credits || undefined });
+    return send(res, 200, { items: await Promise.all(items.map((x, i) => (x.moment ? x.moment : publicVideo(x.video, userId, { withDocument: mode !== 'none' && (mode !== 'first' || i === 0), why: x.why, pos: x.pos, queuedFor: x.queuedFor, unitMastery: x.video.unitId && states[x.video.unitId] ? mastery(states[x.video.unitId]) : 0 })))), credits: credits || undefined });
   }
 
   // ---- Asking, discussing, exam practice (core/safety.js decides who may use what) ----
@@ -716,10 +718,16 @@ async function route(req, res, url) {
     }
   }
 
+  const docMatch = /^\/api\/videos\/([0-9a-f-]{36})\/document$/.exec(path);
+  if (req.method === 'GET' && docMatch) {
+    const document = await db.getDocument(docMatch[1]);
+    return document ? send(res, 200, { document }) : send(res, 404, { error: 'Playback document unavailable' });
+  }
+
   const videoMatch = /^\/api\/videos\/([0-9a-f-]{36})$/.exec(path);
   if (req.method === 'GET' && videoMatch) {
     const v = await db.getVideo(videoMatch[1]);
-    return v ? send(res, 200, { item: await publicVideo(v, userId) }) : send(res, 404, { error: 'Not found' });
+    return v ? send(res, 200, { item: await publicVideo(v, userId, { withDocument: url.searchParams.get('documents') !== 'none' }) }) : send(res, 404, { error: 'Not found' });
   }
 
   // Engagement events: a batch { ctx, events: [...] } from telemetry.js, or one event { type, videoId, ... }.

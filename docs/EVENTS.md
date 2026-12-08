@@ -109,6 +109,9 @@ Every `leave` and `quiz_answer` is also joined to the decision that served the v
 | `unit_toggle` | `unitId`, `on` | ticked / unticked a unit in the Library |
 | `library_open` | `tab` course/saved/history | Library tab |
 | `profile_open`, `studies_edit` | | Profile |
+| `playback_ready` / `playback_retry` | `ms`, `active` on ready | player confirmed loading / viewer requested a retry |
+| `prediction_pick` | `choice` | viewer picked an outcome in Call it |
+| `watch_end` | `sceneId`, `watched`, `t`, `maxT`, `pct`, `loops` | page closed or navigated away during a lesson |
 | `push_enabled` / `push_disabled` | | reminders turned on / off from the Profile card (`public/push.js`) |
 | `player_error` | `msg` | the embed player failed |
 | `gen_wait` | `ms`, `outcome` ready/failed/gave_up | how long a viewer waited on a generating slide |
@@ -130,6 +133,7 @@ Every `leave` and `quiz_answer` is also joined to the decision that served the v
 | `user:{id}:progress` | JSON | per-unit learning state (`ranking.js applyEvent`): views, completes, skips, likes, less, quiz right/wrong, Leitner box and due time, watch fraction |
 | `user:{id}:seen|liked|saved|answered` | set | once-per-viewer guards |
 | `popular:units` | zset | views per unit key (cron top-up) |
+| `user:{id}:learning:{watch,answer,prediction}` | lists | last 160 observations of each kind, read by the individual learner model |
 | `events:log` | list | the last 20,000 raw events (JSON strings) |
 | `events:day:{YYYY-MM-DD}` | hash | event counts per type per day |
 | `stats:generation` | hash | `waitedReady waitedGaveUp waitMs` |
@@ -174,7 +178,7 @@ friend") and in the Users sheet (Invited by, Invites).
 * **Context** → the ranking's `context` term reads the session's posture and hour.
 * `events:log` in Redis (`LRANGE events:log 0 -1`) for offline analysis. Each entry is a
   compact JSON object with the user id's first 8 characters, the event, and the video's
-  format `f` and topic `tp`.
+  format `f`, topic `tp`, session id, client sequence where available and teaching mode where assigned.
 * `video:{id}:scenes` gives a per-scene drop-off curve: compare `hook` to `quizQ` to see where
   a format loses people.
 

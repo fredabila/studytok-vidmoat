@@ -41,13 +41,14 @@ export class VidmoatPlayer {
       // Accept only messages from this exact frame, origin and channel.
       if (event.source !== iframe.contentWindow || event.origin !== origin || event.data?.channel !== CHANNEL) return;
       const m = event.data;
-      if (m.type === 'ready') {
+      if (m.type === 'ready' && !this.ready) {
         this.ready = true;
         clearInterval(this.hello);
         clearTimeout(this.timeout);
         this.handlers.onReady?.();
-        if (this.pending) this.load(this.pending);
+        if (this.pending) this.load(this.pending.doc, this.pending.time);
       } else if (m.type === 'loaded' && m.revision === this.revision) {
+        clearTimeout(this.timeout);
         this.loaded = true;
         this.handlers.onLoaded?.();
         if (this.wantPlay) this.play();
@@ -90,9 +91,11 @@ export class VidmoatPlayer {
 
   load(doc, time = 0) {
     this.doc = doc;
-    if (!this.ready) { this.pending = doc; return; }
+    if (!this.ready) { this.pending = { doc, time }; return; }
     this.pending = null;
     this.loaded = false;
+    clearTimeout(this.timeout);
+    this.timeout = setTimeout(() => this.handlers.onError?.('The video took too long to load.'), 25000);
     this.sentRate = this.rate || 1;
     this.post({ type: 'document', document: doc, revision: ++this.revision, time: time / this.sentRate });
   }

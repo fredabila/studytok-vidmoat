@@ -45,6 +45,24 @@ export const FORMATS = {
     ],
   },
 
+  prediction: {
+    name: 'Call it', tag: 'Call it',
+    blurb: 'Show a tiny experiment or dilemma. Let the viewer bet on the outcome, reveal it, then replay the clue that explains it.',
+    spec: 'quiz.question opens the video: a self-contained what-happens-next puzzle under 80 characters. Give three distinct short outcomes (max 20 characters), answerIndex, and a one-line explanation. hook = the same puzzle. Keep the answer out of the title, hook and subtopic. beats: exactly two, first show the mechanism, then change one condition and show how the result changes. takeaway: a short callback to the opening.',
+    weights: { default: 2, physics: 4, math: 4, chemistry: 3, psychology: 3 },
+    skin: {
+      hook: { fontFamily: 'Archivo Black', fontSize: 154, animIn: 'word-pop' },
+      term: { fontFamily: 'Barlow Condensed', fontWeight: 800 },
+      captions: { preset: 'Comic Pop', y: 450, maxWordsPerLine: 4 },
+      transition: 'whip-pan', music: ['funky', 'upbeat'], voice: 'nova', cards: 'dark', scrim: 0.55,
+    },
+    scenes: (l) => [
+      { id: 'quizQ', kind: 'quiz', spoken: question(l.quiz.question), minDur: 3, pauseAfter: 2 },
+      { id: 'reveal', kind: 'reveal', spoken: '', minDur: 3 },
+      ...l.beats.slice(0, 2).map((b, i) => ({ id: `beat${i}`, kind: 'beat', index: i, spoken: sentence(b.text), captions: true, beat: b })),
+    ],
+  },
+
   mythbust: {
     name: 'Myth or fact', tag: 'Myth vs fact',
     blurb: 'A common belief stamped MYTH, the truth stamped FACT, two reasons why, a myth-or-fact check.',
@@ -68,7 +86,7 @@ export const FORMATS = {
   rapid: {
     name: 'Rapid fire', tag: '5 things',
     blurb: 'N things you need to know, one punchy line each, big numbers, fast cuts, a recap, a quick check.',
-    spec: 'items: 4-5 punchy facts in order (title max 28 chars, text = one spoken sentence of 8-16 words, visual query). hook: "N things about X…" style. quiz required. Leave beats, myth, fact, cards, exam.question and chat empty.',
+    spec: 'items: 4-5 punchy facts in order (title max 28 chars, text = one spoken sentence of 8-16 words, visual = a teaching visual, a custom motion scene or a stock search query). hook: "N things about X…" style. quiz required. Leave beats, myth, fact, cards, exam.question and chat empty.',
     weights: { default: 2, 'computer-science': 3, economics: 2, earth: 3, space: 3, business: 3 },
     skin: {
       hook: { fontFamily: 'Bungee', fontWeight: 400, fontSize: 150, uppercase: true, animIn: 'bounce', color: '#ffd93d' },
@@ -964,4 +982,4 @@ export const BREATHER_FORMATS = ['wow', 'whatif', 'realworld', 'story', 'pov', '
 export const RETRIEVAL_FORMATS = ['flashcards', 'truefalse', 'challenge', 'examdrill', 'spotmistake', 'guess', 'cheatsheet', 'mnemonic', 'thisorthat', 'mistakes', 'teachback', 'examiner', 'redflags'];
 
 /** Formats that can run without Claude (the offline bank only has explainers). */
-export const OFFLINE_FORMATS = ['explain'];
+export const OFFLINE_FORMATS = ['explain', 'prediction'];

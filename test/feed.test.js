@@ -196,6 +196,19 @@ test('ready-first: a generating unit never blocks the page when another unit is 
   assert.equal(v.unitId, law.units[0].id);
   assert.equal(readyKeyFor(law.units[0].id, { ...aud, prefs: { voice: 'off' } }).endsWith('|novoice'), true);
 });
+test('an unserved matching generation is reused on the feed', async () => {
+  const prof = { level: 'university', exam: 'prefetch-check' };
+  const unit = bio.units[0];
+  const user = await saveProfile(null, { profile: prof, units: [unit.id] });
+  const v = { id: crypto.randomUUID(), unitId: unit.id, topic: unit.topic, level: prof.level,
+    status: 'generating', createdAt: new Date().toISOString(), readyKey: lessonKey(unit.id, audienceFor(user)) };
+  await db.saveVideo(v);
+  await kv.lpush(`user:${user.id}:generating`, v.id);
+  const { items, pending } = await nextItems(user.id, 1);
+  assert.ok(items.some(x => x.video.id === v.id));
+  assert.equal(pending.length, 0);
+});
+
 
 test('a flagging session gets one breather first, which never touches progress, then the syllabus continues', async () => {
   const { breatherUnits } = await import('../server/feed/breathers.js');

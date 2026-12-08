@@ -12,7 +12,7 @@ import { getUnit, getProgram, interestUnit, customUnit } from '../curriculum/ind
 import { PACK_BY_SLUG, PACKS, packOfUnit, publicPack, SLUG as PACK_SLUG } from '../curriculum/packs.js';
 import { lessonKey, regionOf, neutralAudience } from '../lessons/index.js';
 import { startVideo, readyKeyFor } from '../video/generator.js';
-import { pickUnits, mastery, scoreVideo, exploreRate, applyEvent, emptyState, examUrgency } from './ranking.js';
+import { pickUnits, mastery, teachingMode, scoreVideo, exploreRate, applyEvent, emptyState, examUrgency } from './ranking.js';
 import { pickRecall, noteRecall, recallItem, getMisses } from './recall.js';
 import { noteDecision, getWeights } from './calibration.js';
 import { settingsFor } from './experiments.js';
@@ -151,15 +151,16 @@ export async function worldsView(user, signals) {
 }
 const worldTried = (signals) => Object.values(signals?.worlds || {}).reduce((n, w) => n + (w.views || 0), 0);
 
-export function audienceFor(user) {
+export function audienceFor(user, mode = null) {
   const p = user.profile || cleanProfile();
   const lvl = levelOf(p.level);
   const prefs = cleanPrefs(user.prefs || {});
   // Only non-default lesson preferences change the lesson key, so defaults stay shared.
   const lessonStyle = ['length', 'visuals', 'difficulty'].filter((k) => prefs[k] !== DEFAULT_PREFS[k]).map((k) => `|${k[0]}:${prefs[k]}`).join('');
+  const teaching = config.anthropic.enabled && prefs.difficulty === 'standard' ? mode : null;
   // Young children get their own lessons (simpler language, gentler formats): part of the lesson key.
   const child = p.age != null && p.age < 13;
-  return { level: lvl.id, levelLabel: lvl.label, audience: lvl.audience, country: p.country, institution: p.institution, exam: p.exam, prefs, lessonStyle: lessonStyle + (child ? '|age:child' : ''), age: p.age ?? null, minor: p.age != null && p.age < 18, child };
+  return { teaching, level: lvl.id, levelLabel: lvl.label, audience: lvl.audience, country: p.country, institution: p.institution, exam: p.exam, prefs, lessonStyle: lessonStyle + (child ? '|age:child' : ''), age: p.age ?? null, minor: p.age != null && p.age < 18, child };
 }
 
 /**
@@ -391,10 +392,15 @@ export async function nextItems(userId, count = 3) {
   // As videos are chosen for this page, treat them as the session's most recent for diversity.
   const pageSession = { ...session, lastFormats: [...(session.lastFormats || [])], lastTopics: [...(session.lastTopics || [])] };
   for (const pick of picks) {
+    pick.audience = { ...audience, teaching: audienceFor(user, teachingMode(signals.learning, pick.unit.id)).teaching };
     // A unit due for review: its retrieval-practice pool first, else its ordinary pool scored for review.
     const review = (pick.parts?.review || 0) > 0 || (urgency >= 0.5 && Boolean(states[pick.unit.id]?.lastSeen));
-    const best = (review && await reusable(userId, poolKeys(pick.unit.id, reviewAudience(audience)), taken, { signals, session: pageSession, review, gentle, weights, fit, wFit }))
-      || await reusable(userId, poolKeys(pick.unit.id, audience), taken, { signals, session: pageSession, review, gentle, weights, fit, wFit });
+    let best = (review && await reusable(userId, poolKeys(pick.unit.id, reviewAudience(pick.audience)), taken, { signals, session: pageSession, review, gentle, weights, fit, wFit }))
+      || await reusable(userId, poolKeys(pick.unit.id, pick.audience), taken, { signals, session: pageSession, review, gentle, weights, fit, wFit });
+    if (!best && pick.audience.teaching) {
+      best = await reusable(userId, poolKeys(pick.unit.id, audience), taken, { signals, session: pageSession, review, gentle, weights, fit, wFit });
+      if (best) unready.push({ ...pick, aheadOnly: true });
+    }
     if (best) {
       taken.add(best.video.id);
       ready.push({ pick, video: best.video, videoParts: best.parts });
@@ -404,7 +410,7 @@ export async function nextItems(userId, count = 3) {
     } else unready.push(pick);
   }
 
-  const items = ready.slice(0, count).map(({ pick, video, videoParts }) => ({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, video: videoParts }, pos: pick.pos || null }));
+  const items = ready.slice(0, count).map(({ pick, video, videoParts }) => ({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, video: videoParts, teaching: video.teaching === pick.audience.teaching ? video.teaching : null }, pos: pick.pos || null }));
 
   // A breather: when the session says the student is about to drop off, the next slot is one
   // short, fun video from next door to their subject (feed/breathers.js), then back to the units.
@@ -437,10 +443,11 @@ export async function nextItems(userId, count = 3) {
   let started = 0;
   let credits = null;
   for (const pick of unready) {
-    const needed = items.length < count;
+    const needed = !pick.aheadOnly && items.length < count;
+    if (pick.aheadOnly && generating >= config.generation.readyAhead) continue;
     if (!needed && started > 0 && generating >= config.generation.readyAhead) break;
     // A video for this unit may already be on its way (prefetch): show that rather than start another.
-    const forUnit = (pick.parts?.review || 0) > 0 ? reviewAudience(audience) : audience; // due units get retrieval practice written
+    const forUnit = (pick.parts?.review || 0) > 0 ? reviewAudience(pick.audience) : pick.audience; // due units get retrieval practice written
     const existing = inFlight.find((v) => (v.readyKey === readyKeyFor(pick.unit.id, forUnit) || v.readyKey === readyKeyFor(pick.unit.id, audience)) && !taken.has(v.id));
     const result = existing ? { video: existing, existing: true } : credits ? { blocked: credits.reason } : await startFor(userId, pick.unit, forUnit, pending);
     if (result.blocked) {
@@ -457,7 +464,7 @@ export async function nextItems(userId, count = 3) {
       // While it generates, show a starter from the library instead of a waiting slide.
       const fill = await starter(userId, audience, taken);
       if (fill) { taken.add(fill.id); items.push({ video: fill, unit: null, why: { starter: true }, pos: null, queuedFor: pick.unit.title }); }
-      items.push({ video: result.video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind }, pos: pick.pos || null });
+      items.push({ video: result.video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, teaching: pick.audience.teaching }, pos: pick.pos || null });
     }
   }
   // Keep the page to `count` ready-or-generating items, generating ones last (a ready breather first).
@@ -503,14 +510,16 @@ export async function nextItems(userId, count = 3) {
 /** Right after setup: start generating the student's first units so the feed opens without a wait. */
 export async function prefetch(userId) {
   const user = await db.getUser(userId);
-  const audience = audienceFor(user);
-  audience.worldScores = await worldScoresFor(user, await getSignals(userId));
+  const baseAudience = audienceFor(user);
+  const signals = await getSignals(userId);
+  baseAudience.worldScores = await worldScoresFor(user, signals);
   const { candidates, hasCourse } = await candidatesFor(user);
   const picks = pickUnits(candidates, await getProgress(userId), [], Math.min(candidates.length, config.generation.readyAhead), { hasCourse, explore: 0 });
   const pending = [];
   let generating = (await generatingFor(userId)).length;
   for (const pick of picks) {
     if (generating >= config.generation.readyAhead) break;
+    const audience = { ...baseAudience, teaching: audienceFor(user, teachingMode(signals.learning, pick.unit.id)).teaching };
     const have = (await Promise.all(poolKeys(pick.unit.id, audience).map((k) => db.readyIds(k, 1)))).flat().length;
     if (have) continue;
     const result = await startFor(userId, pick.unit, audience, pending);
@@ -567,6 +576,7 @@ export async function publicVideo(v, userId, { withDocument = true, why, pos, qu
     subtopic: v.lesson?.subtopic || null,
     duration: v.duration || null,
     poster: v.poster || null,
+    teaching: v.teaching || undefined,
     narrated: Boolean(v.narrated),
     // Videos made before the hold existed: their think pause started 3 s before the reveal.
     quiz: ready && v.quiz ? quizWithStepText({ ...v.quiz, hold: v.quiz.hold ?? (v.quiz.reveal != null ? Math.max(v.quiz.from ?? 0, +(v.quiz.reveal - 3).toFixed(2)) : null) }, v.lesson) : null,

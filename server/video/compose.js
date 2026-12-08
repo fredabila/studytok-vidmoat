@@ -14,7 +14,7 @@
 import { config } from '../core/config.js';
 import { topic as topicOf } from '../curriculum/topics.js';
 import { format as formatOf, scenesFor } from './formats.js';
-import { teachingVisual, stampCard, numberCard, recapCard, questionCard, answerSteps, calloutCard, flashCard, chatThread, tierCard, sheetCard, CARD } from './visuals.js';
+import { teachingVisual, MOTION_TRACK, stampCard, numberCard, recapCard, questionCard, answerSteps, calloutCard, flashCard, chatThread, tierCard, sheetCard, CARD } from './visuals.js';
 // Captions under a teaching card start this far down (the card's bottom edge plus two caption lines' clearance).
 const CAPTIONS_UNDER_CARD = CARD.y + CARD.h / 2 + 270;
 import { isTeachingVisual } from '../lessons/schema.js';
@@ -266,7 +266,10 @@ export function composeLesson(lesson, media = {}) {
   cmds.push(dim('scrim', 0, duration, T.scrim, '#000000', media.ambient ? Math.max(0.42, (skin.scrim ?? 0.62) - 0.1) : 0.2));
   // Tracks are created in the order they are first used and composite in that order, so pin the
   // media and card tracks now, before any captions (track 6) exist, with invisible placeholders.
-  for (const [id, track] of [['pinMedia', T.media], ['pinCard', T.card], ['pinDim', T.quizDim]]) {
+  const layerCount = Math.max(0, ...segments.map(s => (s.beat || s.item)?.visual?.layers?.length || 0));
+  const layers = Array.from({ length: layerCount }, (_, i) => [`pinLayer${i}`, MOTION_TRACK + i]);
+  for (const [id, track] of [['pinMedia', T.media], ['pinCard', T.card], ...layers, ['pinDim', T.quizDim]]) {
+    if (id === 'pinDim' && lesson.format === 'prediction') continue; // The opening question creates this track at zero.
     cmds.push({ op: 'addShapeClip', clipId: id, kind: 'rectangle', start: 0, duration: 0.1, trackIndex: track, style: { fill: '#000000', fillOpacity: 0, width: 4, height: 4 }, patch: { y: 1000 } });
   }
   if (skin.letterbox) {
@@ -357,6 +360,9 @@ export function composeLesson(lesson, media = {}) {
 
     if (kind === 'item') {
       const i = seg.index;
+      if (isTeachingVisual(seg.item.visual?.kind)) {
+        cmds.push(...teachingVisual(seg.item.visual, card(`itemVis${i}`, start, d)));
+      }
       const m = media.itemMedia?.[i];
       if (m) {
         cmds.push(...mediaClip(`item${i}`, m, start, butt(start, d), T.media, { zoom: 1.04, punch: true }));
@@ -434,13 +440,14 @@ export function composeLesson(lesson, media = {}) {
     if (kind === 'quiz' && lesson.quiz) {
       const q = lesson.quiz;
       const quizEnd = revealSeg?.start ?? start + d;
-      const total = round(duration - start);
+      const prediction = lesson.format === 'prediction';
+      const optEnd = prediction ? quizEnd : quizEnd + REVEAL_SEC;
+      const total = round(optEnd - start);
       cmds.push(dim('quizDim', start, total, T.quizDim, look.bg, 0.5));
-      cmds.push({ op: 'addTextClip', clipId: 'quizLabel', text: 'QUICK CHECK', start, duration: round(quizEnd - start + REVEAL_SEC), trackIndex: T.headline,
+      if (!prediction) cmds.push({ op: 'addTextClip', clipId: 'quizLabel', text: 'QUICK CHECK', start, duration: total, trackIndex: T.headline,
         style: styled(skin.term, { fontSize: 104, fontWeight: 800, color: accent, letterSpacing: 6 }), patch: { y: -580 } });
-      cmds.push({ op: 'addTextClip', clipId: 'quizQ', text: q.question, start, duration: round(quizEnd - start + REVEAL_SEC), trackIndex: T.quizText,
+      cmds.push({ op: 'addTextClip', clipId: 'quizQ', text: q.question, start, duration: total, trackIndex: T.quizText,
         style: { fontSize: 132, fontWeight: 800, color: '#ffffff', maxWidth: 0.86, lineHeight: 1.12, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: -380 } });
-      const optEnd = quizEnd + REVEAL_SEC;
       q.options.forEach((opt, k) => {
         const y = -40 + k * 210;
         const correct = k === q.answerIndex;
@@ -449,7 +456,7 @@ export function composeLesson(lesson, media = {}) {
           style: { fill: '#ffffff', fillOpacity: 0.12, stroke: '#ffffff', strokeWidth: 3, cornerRadius: 40, width: 900, height: 170 }, patch: { y } });
         cmds.push({ op: 'addTextClip', clipId: `optText${k}`, text: `${'ABC'[k]}.  ${opt}`, start: s, duration: round((correct ? quizEnd : optEnd) - s), trackIndex: T.quizText,
           style: { fontSize: 104, fontWeight: 700, color: '#ffffff', maxWidth: 0.78, autoFit: true }, patch: { y } });
-        if (correct) {
+        if (correct && !prediction) {
           cmds.push({ op: 'addShapeClip', clipId: 'optOk', kind: 'rectangle', start: round(quizEnd), duration: REVEAL_SEC, trackIndex: T.quizOk,
             style: { fill: accent, fillOpacity: 1, cornerRadius: 40, width: 900, height: 170 }, patch: { y } });
           cmds.push({ op: 'addTextClip', clipId: 'optTextOk', text: `${'ABC'[k]}.  ${opt}`, start: round(quizEnd), duration: REVEAL_SEC, trackIndex: T.quizTextOk,
@@ -468,9 +475,16 @@ export function composeLesson(lesson, media = {}) {
       cmds.push(...sfxClip('ding', sfx.ding, start, 0.55));
     } else if (kind === 'reveal' && lesson.quiz) {
       cmds.push(...sfxClip('ding', sfx.ding, start, 0.55));
+      const prediction = lesson.format === 'prediction';
+      if (prediction) {
+        const q = lesson.quiz;
+        cmds.push(dim('resultDim', start, d, T.quizDim, look.bg, 0.85));
+        cmds.push({ op: 'addTextClip', clipId: 'optOk', text: q.options[q.answerIndex], start, duration: d, trackIndex: T.quizTextOk,
+          style: styled(skin.hook, { fontSize: 185, autoFit: true, maxWidth: 0.85, color: accent, animIn: 'pop', animInDuration: 0.22 }), patch: { y: -120 } });
+      }
       if (lesson.quiz.explanation) {
         cmds.push({ op: 'addTextClip', clipId: 'explain', text: lesson.quiz.explanation, start: round(start + 0.2), duration: round(d - 0.2), trackIndex: T.quizText,
-          style: { fontSize: 76, fontWeight: 600, color: '#ffffff', maxWidth: 0.84, lineHeight: 1.2, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: 600 } });
+          style: { fontSize: 76, fontWeight: 600, color: '#ffffff', maxWidth: 0.84, lineHeight: 1.2, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: prediction ? 180 : 600 } });
       }
     }
 
@@ -500,6 +514,7 @@ export function composeLesson(lesson, media = {}) {
   // of the question) until they answer, and the answer shows at `reveal`.
   const holdSeg = segments.find((s) => s.kind === 'quiz' || s.kind === 'question' || s.kind === 'stepsAll');
   const quiz = holdSeg ? {
+    ...(lesson.format === 'prediction' ? { prediction: true } : {}),
     from: round(holdSeg.start + 0.4),
     hold: round(holdSeg.start + holdSeg.duration - (voice ? holdSeg.pauseAfter || 3 : holdSeg.pauseAfter || 3) + 0.1),
     reveal: round(holdSeg.start + holdSeg.duration),

@@ -38,7 +38,7 @@ export function regionOf(country) {
   const c = String(country || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim();
   return c ? (REGION_ALIASES[c] || c).replace(/ /g, '-').slice(0, 40) : '';
 }
-export const lessonKey = (unitId, audience) => `${unitId}|${audience.level}|${normalize(audience.exam || '')}${audience.lessonStyle || ''}${regionOf(audience.country) ? `|loc:${regionOf(audience.country)}` : ''}`;
+export const lessonKey = (unitId, audience) => `${unitId}|${audience.level}|${normalize(audience.exam || '')}${audience.lessonStyle || ''}${audience.teaching ? '|teach:' + audience.teaching : ''}${regionOf(audience.country) ? `|loc:${regionOf(audience.country)}` : ''}`;
 /** The same audience without a country: whose lessons anyone can watch. */
 export const neutralAudience = (audience) => ({ ...audience, country: '' });
 
@@ -99,7 +99,7 @@ async function writeBatch(unit, audience, key, covered) {
   await kv.ltrim(`covered:${key}`, 0, 199);
   const used = lessons.map((l) => l.world).filter(Boolean);
   if (used.length) { await kv.lpush(`worlds:${key}`, ...used.reverse()); await kv.ltrim(`worlds:${key}`, 0, 9); }
-  await kv.lpush(`formats:${key}`, ...lessons.map((l) => l.format).reverse());
+  await kv.lpush(`formats:${key}`, ...lessons.map((l) => l.format));
   await kv.ltrim(`formats:${key}`, 0, 19);
   if (lessons.length > 1) await kv.rpush(`lessons:${key}`, ...lessons.slice(1));
   return lessons[0];

@@ -39,12 +39,12 @@ const store = {
 };
 
 // ============================================================================ utilities
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   const res = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
+    credentials: 'same-origin', signal,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/api/me') && path !== '/api/profile') sessionLost();
@@ -503,6 +503,10 @@ function goTo(index, { animate = true } = {}) {
 }
 
 function wireGestures() {
+  window.addEventListener('pagehide', () => {
+    feed.items[feed.active]?.watch?.leave('pagehide');
+    flush(true);
+  });
   const f = feedEl();
   // Older Safari has no overflow: clip; undo any focus-driven scroll of the feed container.
   f.addEventListener('scroll', () => { if (f.scrollTop || f.scrollLeft) { f.scrollTop = 0; f.scrollLeft = 0; } }, { passive: true });
@@ -620,7 +624,7 @@ function wireGestures() {
 // ============================================================================ feed: slides
 function addSlide(data, { at } = {}) {
   const node = $('#slide-tpl').content.firstElementChild.cloneNode(true);
-  const item = { data, el: node, player: null, polling: false, viewSent: false, completed: false, watched: 0, lastTime: 0, answered: false, watch: null, shownAt: 0 };
+  const item = { data, el: node, player: null, polling: false, viewSent: false, completed: false, answered: false, watch: null, shownAt: 0 };
   ensureEndSlide();
   track('impression', { videoId: data.id, slot: at ?? feed.items.length, nth: nthVideo, status: data.status, format: data.format?.id });
   if (at == null || at >= feed.items.length) { feed.items.push(item); trackEl().insertBefore(node, feed.endEl); }
@@ -1144,6 +1148,7 @@ function renderSlide(item) {
   node.style.setProperty('--accent', d.topic.accent);
   node.dataset.status = d.status;
   node.dataset.id = d.id;
+  $('.making-note', node).textContent = d.status === 'ready' ? 'Loading video…' : 'Your lesson is being made.';
   const talk = $('.comments', node);
   if (talk) talk.hidden = !me?.can?.comments || d.status !== 'ready' || Boolean(item.moment);
   $('.making-topic', node).textContent = unitLabel(d);
@@ -1178,12 +1183,16 @@ async function poll(item) {
   let delay = 1500;
   while (item.data.status === 'generating') {
     await sleep(delay);
+    if (!item.el.isConnected) return;
     delay = Math.min(delay * 1.2, 4000);
     try {
-      const { item: fresh } = await api('GET', `/api/videos/${item.data.id}`);
+      const { item: fresh } = await api('GET', `/api/videos/${item.data.id}?documents=none`);
       item.data = { ...fresh, why: item.data.why, position: item.data.position };
       renderSlide(item);
-    } catch { /* transient: keep polling */ }
+    } catch (err) {
+      if (err.status === 401 || !item.el.isConnected) return;
+      if (err.status === 404) { item.data.status = 'failed'; renderSlide(item); }
+    }
   }
   item.polling = false;
   if (feed.items[feed.active] === item && item.shownAt) track('gen_wait', { videoId: item.data.id, ms: Date.now() - item.shownAt, outcome: item.data.status === 'ready' ? 'ready' : 'failed' });
@@ -1247,28 +1256,50 @@ function soundGate(item) {
 function mountPlayer(item) {
   if (item.player || item.moment || item.data.status !== 'ready') return;
   const duration = item.data.duration || 0;
-  item.player = new VidmoatPlayer($('.player-host', item.el), cfg.playerOrigin, {
+  renderSlide(item);
+  const retry = $('.retry-player', item.el);
+  retry.hidden = true;
+  const controller = new AbortController();
+  item.documentRequest = controller;
+  function failed(msg) {
+    if (controller.signal.aborted) return;
+    unmountPlayer(item);
+    item.el.dataset.status = 'failed';
+    $('.making-hook', item.el).textContent = msg;
+    retry.hidden = false;
+    sendEvent(item.data.id, 'player_error', { msg: String(msg).slice(0, 80) });
+  }
+  const mountedAt = performance.now();
+  retry.onclick = () => { sendEvent(item.data.id, 'playback_retry'); mountPlayer(item); };
+  const player = new VidmoatPlayer($('.player-host', item.el), cfg.playerOrigin, {
     onLoaded: () => {
       item.el.dataset.loaded = 'true';
-      if (feed.items[feed.active] === item && !feed.paused && view === 'feed') item.player.play();
+      sendEvent(item.data.id, 'playback_ready', { ms: Math.round(performance.now() - mountedAt), active: feed.items[feed.active] === item });
+      if (shouldPlay(item)) item.player.play();
       soundGate(item);
       if (feed.items[feed.active] === item) syncPlayers(); // phones: the next lesson may start loading now
     },
     onState: ({ time, playing, audioTime }) => { onState(item, time, playing, duration); if (playing && audioTime != null) noteDrift(item, time, audioTime); },
     onRetry: (n) => { $('.making-note', item.el).textContent = n === 1 ? 'Slow connection. Loading once more…' : 'Still loading. One more try…'; sendEvent(item.data.id, 'player_retry', { n }); },
-    onError: (msg) => {
-      item.el.dataset.status = 'failed';
-      $('.making-hook', item.el).textContent = /taking too long|could not load/i.test(msg) ? 'This one is slow to load. Swipe on, or come back to it.' : msg;
-      sendEvent(item.data.id, 'player_error', { msg: String(msg).slice(0, 80) });
-    },
+    onError: failed,
   });
-  item.player.load(prepareDocument(item), 0);
+  item.player = player;
+  if (item.data.document) player.load(prepareDocument(item), 0);
+  else api('GET', `/api/videos/${item.data.id}/document`, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]))
+    .then(({ document }) => { if (!controller.signal.aborted) { item.data.document = document; player.load(prepareDocument(item), 0); } })
+    .catch(() => failed('The video could not be loaded.'));
 }
 function unmountPlayer(item) {
+  item.documentRequest?.abort();
+  item.documentRequest = null;
   if (!item.player) return;
   item.player.destroy();
   item.player = null;
+  delete item.data.document;
   delete item.el.dataset.loaded;
+}
+function shouldPlay(item) {
+  return feed.items[feed.active] === item && view === 'feed' && !feed.paused && !item.held && !feed.covered && !document.hidden && $('#sheet').hidden;
 }
 // ---- Live document edits ---------------------------------------------------------------------------
 // The player only ever sees the document we hand it, so the app can change the lesson before it
@@ -1414,7 +1445,9 @@ function syncPlayers({ light = false } = {}) {
   const preloadNext = !dataSaver() && (!active || active.data.status !== 'ready' || active.preloadNext || (!phone && !active.player) || (phone && activeLoaded));
   feed.items.forEach((item, i) => {
     const keep = feed.active >= 0 && (i === feed.active || (i === feed.active + 1 && preloadNext));
-    if (keep) mountPlayer(item); else unmountPlayer(item);
+    if (keep) {
+      if (item.el.dataset.status !== 'failed') mountPlayer(item);
+    } else unmountPlayer(item);
     if (!item.player) return;
     if (i === feed.active && !feed.paused && view === 'feed' && !feed.covered && !item.held) item.player.play(); else item.player.pause();
   });
@@ -1435,19 +1468,25 @@ function noteDrift(item, time, audioTime) {
 }
 function onState(item, time, playing, duration) {
   const isActive = feed.items[feed.active] === item;
-  if (playing && isActive && time > item.lastTime) item.watched += Math.min(time - item.lastTime, 0.5);
-  item.lastTime = time;
+  if (item.data.quiz?.prediction && item.answered && time < item.data.quiz.from) {
+    item.answered = false;
+    const box = $('.quiz', item.el);
+    $('.quiz-options', box).replaceChildren();
+    $('.quiz-feedback', box).textContent = '';
+  }
   if (isActive) {
     item.watch ||= new WatchTracker(item.data.id, { duration, scenes: item.data.scenes || [] });
     item.watch.tick(time, playing);
+    item.lastTime = time;
+    if (!item.viewSent && item.watch.watched >= 1) markViewed(item);
   }
   $('.bar', item.el).style.transform = `scaleX(${duration ? Math.min(1, time / duration) : 0})`;
-  updateQuiz(item, time);
+  if (isActive && view === 'feed') updateQuiz(item, time);
   if (isActive && !item.preloadNext && duration && time >= duration * 0.5) { item.preloadNext = true; syncPlayers(); }
   // Hold at the end of the question until the viewer answers (or skips): the answer is never
   // spoken before they have had the chance to try.
   const q = item.data.quiz;
-  if (q?.hold != null && isActive && !item.answered && !item.held && time >= q.hold && time < q.reveal) {
+  if (q?.hold != null && !q.prediction && isActive && !item.answered && !item.held && time >= q.hold && time < q.reveal) {
     item.held = true;
     item.heldAt = Date.now();
     if (item.watch) item.watch.pauseBy = 'quiz';
@@ -1461,9 +1500,8 @@ function onState(item, time, playing, duration) {
   if (isActive && duration && !item.teased && time >= duration * 0.72 && (!q || item.answered || time > (q.reveal ?? 0) + 1)) showUpNext(item);
   if (duration && time >= duration - 0.15 && isActive) {
     if (!item.completed) { item.completed = true; sendEvent(item.data.id, 'complete'); }
-    item.lastTime = 0;
     item.player.seek(0);
-    if (!feed.paused) item.player.play();
+    if (shouldPlay(item)) item.player.play();
   }
   if (!isActive && playing) item.player.pause();
 }
@@ -1473,7 +1511,7 @@ function togglePause() {
   if (!item?.player) return;
   feed.paused = !feed.paused;
   if (item.watch && feed.paused) item.watch.pauseBy = 'tap';
-  feed.paused ? item.player.pause() : item.player.play();
+  if (shouldPlay(item)) item.player.play(); else item.player.pause();
   item.el.dataset.paused = String(feed.paused);
 }
 
@@ -1507,12 +1545,16 @@ function updateQuiz(item, time) {
   if (!q || q.from == null || q.reveal == null) { box.hidden = true; return; }
   const open = time >= q.from && time < q.reveal + (item.answered ? 2.5 : 0);
   if (open && box.hidden) {
+    if (q.prediction) {
+      box.dataset.prediction = 'true';
+      $('.quiz-label', box).textContent = 'Your call';
+    }
     box.hidden = false;
     box.dataset.held = 'false';
     if (!item.quizShownAt) { item.quizShownAt = Date.now(); sendEvent(item.data.id, 'quiz_shown', { t: +time.toFixed(1) }); }
     if (!$('.quiz-options', box).childElementCount) {
       $('.quiz-options', box).replaceChildren(...q.options.map((opt, i) =>
-        el('button', { type: 'button', class: 'quiz-opt', onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), opt)));
+        el('button', { type: 'button', class: 'quiz-opt', 'aria-label': `${'ABC'[i]}. ${opt}`, onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), q.prediction ? '' : opt)));
       $('.quiz-skip', box).onclick = () => { sendEvent(item.data.id, 'quiz_skip', { ms: Date.now() - (item.heldAt || item.quizShownAt || Date.now()) }); release(item); };
     }
   }
@@ -1532,6 +1574,10 @@ function answer(item, i) {
   item.answered = true;
   const q = item.data.quiz;
   const correct = i === q.answerIndex;
+  if (q.prediction) {
+    sendEvent(item.data.id, 'prediction_pick', { choice: i });
+    item.player?.seek(q.reveal);
+  }
   haptic(correct ? 'success' : 'error');
   const box = $('.quiz', item.el);
   $$('.quiz-opt', box).forEach((b, k) => {
@@ -1539,6 +1585,10 @@ function answer(item, i) {
     b.classList.toggle('right', k === q.answerIndex);
     b.classList.toggle('wrong', k === i && !correct);
   });
+  if (q.prediction) {
+    $('.quiz-feedback', box).textContent = correct ? 'Called it!' : `It’s ${'ABC'[q.answerIndex]}!`;
+    return;
+  }
   $('.quiz-feedback', box).textContent = correct ? 'Correct! 🎉' : `Not quite: it's ${'ABC'[q.answerIndex]}. We'll bring this back for review.`;
   if (correct) showMastery(item);
   sendEvent(item.data.id, 'quiz_answer', { correct, choice: i, ms: Date.now() - (item.heldAt || item.quizShownAt || Date.now()) });
@@ -1565,7 +1615,12 @@ function openWhy(item) {
   const v = w.video || {};
   if (v.formatAffinity >= 0.6) reasons.push(['🎬', `You tend to watch ${d.format?.name || 'this kind of'} videos through, so this one is a ${d.format?.name || 'match'}.`]);
   else if (v.diversity < 1) reasons.push(['🎬', `A ${d.format?.name || 'different'} video, to change the pace from the last one.`]);
-  else if (d.format?.name) reasons.push(['🎬', `Format: ${d.format.name}. The feed rotates 32 formats so it never feels the same.`]);
+  else if (d.format?.name) reasons.push(['🎬', `Format: ${d.format.name}. The feed rotates formats so it never feels the same.`]);
+  if (w.teaching === 'worked' && d.teaching === 'worked') reasons.push(['🧩', 'Recent answers on this unit prompted a guided example.']);
+  if (w.teaching === 'transfer' && d.teaching === 'transfer') reasons.push(['🧠', 'Recent answers on this unit prompted a challenge in a new situation.']);
+  if (v.lengthFit > 1.05) reasons.push(['⏱️', 'You tend to watch more of lessons around this length.']);
+  if (v.participationFit > 1.025) reasons.push(['🎯', 'You often make a prediction when a lesson invites you to guess.']);
+  if (v.recallFit > 1.05) reasons.push(['💡', 'You have answered more checks correctly after lessons in this format.']);
   if (v.quality >= 0.6) reasons.push(['⭐', 'Other students watched this one to the end.']);
   if (v.fatigue > 1.05) reasons.push(['☕', "You've watched a lot this session, so here is something lighter."]);
   if (v.difficulty < 1) reasons.push(['🧩', 'A gentler format after a couple of tricky questions.']);
@@ -1676,7 +1731,7 @@ function activate(index) {
     if (item.onEnter) setTimeout(() => { if (feed.items[feed.active] === item) item.onEnter(); }, 350);
     clearTimeout(activate.viewTimer);
     activate.viewTimer = setTimeout(() => {
-      markViewed(item);
+      if (item.moment || item.game || item.recall) markViewed(item);
     }, 1000);
     if (index > 0) { $('#swipe-hint').hidden = true; store.set('st_swiped', '1'); }
   }
@@ -1752,11 +1807,12 @@ async function loadMore(count = 3) {
     const wasOnEnd = feed.active === before;
     if (wasOnEnd && before > 0) track('end_reached');
     const t0 = Date.now();
-    const { items, credits } = await api('GET', `/api/feed?count=${count}`);
+    const documents = before === 0 ? 'first' : 'none';
+    const { items, credits } = await api('GET', `/api/feed?count=${count}&documents=${documents}`);
     track('load_more', { count: items.length, ms: Date.now() - t0, ready: items.filter((d) => d.status === 'ready').length, generating: items.filter((d) => d.status === 'generating').length });
     items.filter((d) => !feed.items.some((it) => it.data.id === d.id)).forEach((d) => (d.kind === 'moment' ? addMomentSlide(d) : d.kind === 'recall' ? addRecallSlide(d) : d.kind === 'game' ? addGameSlide(d) : addSlide(d)));
     noteCredits(credits);
-    if (wasOnEnd && feed.items.length > before) { feed.active = -1; activate(before); }
+    if ((wasOnEnd || feed.active < 0) && feed.items.length > before) { feed.active = -1; activate(before); }
     layout(false);
     preferReady();
     syncPlayers();
@@ -1897,7 +1953,7 @@ async function openTune() {
 }
 
 async function restartFeed() {
-  feed.items.splice(0).forEach((it) => { it.player?.destroy(); it.el.remove(); });
+  feed.items.splice(0).forEach((it) => { unmountPlayer(it); it.el.remove(); });
   feed.active = -1;
   showView('feed');
   await loadMore(3);
@@ -2753,7 +2809,7 @@ async function editStudies() {
   const user = await api('GET', '/api/me').then((r) => r.user, (err) => { if (err.status === 401) sessionLost(); throw err; });
   await runOnboarding(user);
   toast('Saved. New lessons will follow your updated course.');
-  feed.items.splice(0).forEach((it) => { it.player?.destroy(); it.el.remove(); });
+  feed.items.splice(0).forEach((it) => { unmountPlayer(it); it.el.remove(); });
   feed.active = -1;
   showView('feed');
   await loadMore(3);
@@ -2807,7 +2863,7 @@ function wireChrome() {
   document.addEventListener('visibilitychange', () => {
     const item = feed.items[feed.active];
     if (!item?.player) return;
-    if (document.hidden) item.player.pause(); else if (!feed.paused && view === 'feed') item.player.play();
+    if (document.hidden) item.player.pause(); else if (shouldPlay(item)) item.player.play();
   });
 }
 

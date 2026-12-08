@@ -32,6 +32,7 @@ export const FORMAT_STYLE = {
   chat: { reading: 0.7, listening: 0.3 }, flashcards: { reading: 0.6, handson: 0.4 }, mistakes: { reading: 0.6, visual: 0.4 },
   thisorthat: { handson: 0.6, reading: 0.4 }, truefalse: { handson: 0.6, reading: 0.4 },
   examdrill: { handson: 0.6, reading: 0.4 }, spotmistake: { handson: 0.7, reading: 0.3 }, guess: { handson: 0.8, listening: 0.2 },
+  prediction: { handson: 0.5, visual: 0.5 },
   challenge: { handson: 0.8, reading: 0.2 }, wyr: { handson: 0.7, listening: 0.3 }, predict: { handson: 0.5, visual: 0.5 },
   detective: { handson: 0.5, listening: 0.5 }, teachback: { handson: 0.7, listening: 0.3 }, numbers: { visual: 0.8, listening: 0.2 },
   zoom: { visual: 0.8, listening: 0.2 }, interview: { reading: 0.6, listening: 0.4 }, debate: { listening: 0.7, handson: 0.3 },
