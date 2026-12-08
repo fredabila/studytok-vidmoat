@@ -354,7 +354,7 @@ async function starter(userId, audience, taken) {
  * shows a waiting slide; the units that need generating are started in the background and
  * appear once ready. A brand-new library falls back to any ready starter for the level.
  */
-export async function nextItems(userId, count = 3) {
+export async function nextItems(userId, count = 3, { readyOnly = false, exclude = [] } = {}) {
   const user = await db.getUser(userId);
   const audience = audienceFor(user);
   const intent = await profileIntent(userId);
@@ -383,9 +383,7 @@ export async function nextItems(userId, count = 3) {
   if (Object.keys(searched).length) for (const c of candidates) if (searched[c.unit.topic]) c.intent = Math.max(c.intent || 0, searched[c.unit.topic]);
   const picks = pickUnits(candidates, states, recent, Math.min(candidates.length, count + 4), { hasCourse, explore: exploreRate(servedSoFar, exp.explore), urgency });
   const pending = [];
-  const taken = new Set();
-  const inFlight = await generatingFor(userId); // videos already being made for this student (prefetch, earlier pages)
-  let generating = inFlight.length;
+  const taken = new Set(exclude);
 
   const ready = [];
   const unready = [];
@@ -411,6 +409,11 @@ export async function nextItems(userId, count = 3) {
   }
 
   const items = ready.slice(0, count).map(({ pick, video, videoParts }) => ({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, video: videoParts, teaching: video.teaching === pick.audience.teaching ? video.teaching : null }, pos: pick.pos || null }));
+
+  // Chat previews use the feed's ranking without consuming lessons or starting paid generation.
+  if (readyOnly) return { items, pending };
+  const inFlight = await generatingFor(userId); // videos already being made for this student (prefetch, earlier pages)
+  let generating = inFlight.length;
 
   // A breather: when the session says the student is about to drop off, the next slot is one
   // short, fun video from next door to their subject (feed/breathers.js), then back to the units.
