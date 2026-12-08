@@ -356,7 +356,7 @@ export function composeLesson(lesson, media = {}) {
       const optEnd = prediction ? quizEnd : quizEnd + REVEAL_SEC;
       const total = round(optEnd - start);
       cmds.push(dim('quizDim', start, total, T.quizDim, look.bg, 0.5));
-      cmds.push({ op: 'addTextClip', clipId: 'quizLabel', text: prediction ? 'CALL IT' : 'QUICK CHECK', start, duration: total, trackIndex: T.headline,
+      if (!prediction) cmds.push({ op: 'addTextClip', clipId: 'quizLabel', text: 'QUICK CHECK', start, duration: total, trackIndex: T.headline,
         style: styled(skin.term, { fontSize: 104, fontWeight: 800, color: accent, letterSpacing: 6 }), patch: { y: -580 } });
       cmds.push({ op: 'addTextClip', clipId: 'quizQ', text: q.question, start, duration: total, trackIndex: T.quizText,
         style: { fontSize: 132, fontWeight: 800, color: '#ffffff', maxWidth: 0.86, lineHeight: 1.12, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: -380 } });
