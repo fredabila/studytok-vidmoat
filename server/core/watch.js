@@ -192,7 +192,7 @@ export function watchPage(v, { url, ref = null, playerOrigin, notes = null, ogIm
   <p class="hook">${e(description)}</p>
   </header>
   <section class="stage" aria-label="Lesson video">
-    ${v.poster ? `<img class="poster" src="${e(image)}" alt="" decoding="async">` : ''}
+    ${v.poster ? `<img class="poster" src="${e(posterUrl(v.poster))}" alt="" decoding="async">` : ''}
     <div class="player-host"></div>
     <button type="button" class="play" aria-label="Play the lesson"><span class="play-ring"><span class="play-tri"></span></span><span class="play-label">Tap to play</span></button>
     <p class="note" aria-live="polite" hidden></p>
