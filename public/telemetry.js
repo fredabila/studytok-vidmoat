@@ -1,8 +1,10 @@
 // Event collection for the feed (docs/EVENTS.md). Everything the viewer does is queued here
 // with a timestamp and a session id, batched, and posted to /api/events every few seconds, on
 // a full queue, and when the page is hidden or closed (sendBeacon). Nothing leaves the
-// StudyTok server, and nothing in a batch identifies a device beyond coarse viewport, connection
+// StudyGraph server, and nothing in a batch identifies a device beyond coarse viewport, connection
 // and time-zone context.
+
+import { context as deviceContext, posture } from './sensors.js';
 
 const FLUSH_MS = 4000;
 const MAX_QUEUE = 25;
@@ -15,9 +17,11 @@ const sid = (() => {
   } catch { return Math.random().toString(36).slice(2, 10); }
 })();
 
+let device = {};
+deviceContext().then((d) => { device = d; }).catch(() => {});
 function context() {
   return {
-    sid,
+    sid, ...device, posture: posture(),
     vw: window.innerWidth, vh: window.innerHeight, dpr: window.devicePixelRatio || 1,
     standalone: Boolean(matchMedia('(display-mode: standalone)').matches || navigator.standalone),
     conn: navigator.connection?.effectiveType || '',
@@ -53,6 +57,8 @@ export function flush(beacon = false) {
   }
   sending = true;
   fetch('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, credentials: 'same-origin', keepalive: true })
+    .then((r) => r.json().catch(() => ({})))
+    .then((d) => { if (Array.isArray(d.levelUps) && d.levelUps.length) window.dispatchEvent(new CustomEvent('studygraph:levelup', { detail: d.levelUps })); })
     .catch(() => { if (events.length < 100) queue.unshift(...events); })
     .finally(() => { sending = false; if (queue.length && !timer) timer = setTimeout(flush, FLUSH_MS); });
 }
@@ -81,7 +87,7 @@ export class WatchTracker {
     }
     if (playing) {
       this.started = true;
-      if (now - this.lastBeat >= 5000) { this.lastBeat = now; track('heartbeat', { videoId: this.videoId, t: +t.toFixed(1), watched: +this.watched.toFixed(1), loops: this.loops }); }
+      if (now - this.lastBeat >= 5000) { this.lastBeat = now; track('heartbeat', { videoId: this.videoId, t: +t.toFixed(1), watched: +this.watched.toFixed(1), loops: this.loops, posture: posture() }); }
       const s = this.scenes.length ? this.scenes.findLast((x) => t >= x.start) : null;
       if (s && s.id !== this.scene) { this.scene = s.id; track('scene', { videoId: this.videoId, sceneId: s.id, kind: s.kind, t: +t.toFixed(1) }); }
     }
@@ -90,6 +96,6 @@ export class WatchTracker {
   leave(dir) {
     if (!this.started && this.watched === 0) return;
     const pct = this.duration ? Math.min(1, Math.max(this.maxT, this.watched) / this.duration) : 0;
-    track(dir === 'pagehide' ? 'watch_end' : 'leave', { videoId: this.videoId, sceneId: this.scene, t: +this.lastT.toFixed(1), watched: +this.watched.toFixed(1), maxT: +this.maxT.toFixed(1), pct: +pct.toFixed(3), loops: this.loops, dir, early: this.watched < 2 });
+    track(dir === 'pagehide' ? 'watch_end' : 'leave', { videoId: this.videoId, sceneId: this.scene, posture: posture(), t: +this.lastT.toFixed(1), watched: +this.watched.toFixed(1), maxT: +this.maxT.toFixed(1), pct: +pct.toFixed(3), loops: this.loops, dir, early: this.watched < 2 });
   }
 }

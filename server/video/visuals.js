@@ -10,6 +10,7 @@ const FONT = "'Montserrat', 'Inter', sans-serif";
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const round = (n) => Math.round(n * 100) / 100;
+const round6 = (n) => Math.round(n * 1e6) / 1e6;
 
 /**
  * Keep only a self-contained SVG: no scripts, event handlers, foreign objects, embedded
@@ -61,10 +62,23 @@ box-shadow:${t.shadow}}
 ${extra}`;
 };
 
+/**
+ * A card's entrance as keyframes on its own clip. The editor's motion presets (slide-up, zoom-in,
+ * elastic-pop) animate around the vertical centre, so a card placed above or below it jumped there;
+ * these keep the card where it was placed. Times are relative to the clip.
+ */
+export function entrance(id, y, motion) {
+  const kf = (prop, time, value, easing = 'easeOut') => ({ op: 'addKeyframe', clipId: id, prop, time, value, easing });
+  const fade = [kf('opacity', 0, 0, 'linear'), kf('opacity', 0.22, 1, 'linear')];
+  if (motion === 'elastic-pop') return [kf('scale', 0, 0.6), kf('scale', 0.18, 1.08), kf('scale', 0.32, 1), ...fade];
+  if (motion === 'zoom-in') return [kf('scale', 0, 0.86), kf('scale', 0.4, 1), ...fade];
+  return [kf('y', 0, y + 90), kf('y', 0.38, y), ...fade]; // slide-up
+}
+
 function html(id, start, duration, track, html, css, { y = CARD.y, w = CARD.w, h = CARD.h, motion, x } = {}) {
   const patch = { y, ...(x != null ? { x } : {}) };
-  const cmds = [{ op: 'addHtmlElement', clipId: id, start: round(start), duration: round(duration), trackIndex: track, width: w, height: h, html, css, patch }];
-  if (motion) cmds.push({ op: 'applyMotionPreset', clipId: id, preset: motion });
+  const cmds = [{ op: 'addHtmlElement', clipId: id, start: round(start), duration: round6(duration), trackIndex: track, width: w, height: h, html, css, patch }];
+  if (motion) cmds.push(...entrance(id, y, motion));
   return cmds;
 }
 
@@ -72,10 +86,13 @@ function html(id, start, duration, track, html, css, { y = CARD.y, w = CARD.w, h
 function staged(id, start, duration, track, n, render, css, opts = {}) {
   const cmds = [];
   const span = duration * 0.75;
+  const edge = (k) => round(k === 0 ? start : start + 0.35 + (span * k) / n);
   for (let k = 0; k < n; k++) {
-    const s = start + (k === 0 ? 0 : 0.35 + (span * k) / n);
-    const e = k === n - 1 ? start + duration : start + 0.35 + (span * (k + 1)) / n;
-    cmds.push(...html(`${id}s${k}`, s, e - s, track, render(k), css, { ...opts, motion: k === 0 ? opts.motion || 'slide-up' : undefined }));
+    // One rounded edge shared by both stages, each ending a microsecond before the next begins: the
+    // editor pushes a clip that overlaps (in floating point) up a track, over the captions.
+    const s = edge(k);
+    const e = k === n - 1 ? round(start + duration) : edge(k + 1);
+    cmds.push(...html(`${id}s${k}`, s, e - s - 1e-6, track, render(k), css, { ...opts, motion: k === 0 ? opts.motion || 'slide-up' : undefined }));
   }
   return cmds;
 }
@@ -126,7 +143,7 @@ export function teachingVisual(v, { id, start, duration, track, accent, theme = 
       const suffix = (v.unit || '').trim();
       if (theme === 'dark' && Number.isInteger(v.value) && n >= 0 && n <= 999_999 && suffix.length <= 2) {
         return [
-          { op: 'addMotionComponent', clipId: id, component: 'stat-counter', start: round(start), duration: round(duration), trackIndex: track,
+          { op: 'addMotionComponent', clipId: id, component: 'stat-counter', start: round(start), duration: round6(duration), trackIndex: track,
             props: { value: n, suffix, title: (v.title || '').slice(0, 60), accent, reveal: Math.min(1.5, duration / 2) } },
           { op: 'updateClip', clipId: id, patch: { y: CARD.y, scale: 1.25 } },
         ];
@@ -162,6 +179,39 @@ export function teachingVisual(v, { id, start, duration, track, accent, theme = 
         cardCss(accent, theme, `.k{gap:22px}.g{display:grid;grid-template-columns:1fr 1fr;gap:22px}.g div{background:${t.cell};border-radius:26px;padding:24px 26px;font-size:38px;font-weight:700;line-height:1.15}
 .hd div{background:${accent};color:${t.onAccent};font-size:44px;font-weight:900;text-align:center}`),
         { motion: 'slide-up' });
+    }
+    case 'cycle': {
+      const stages = items.slice(0, 6);
+      const n = stages.length, cx = 400, cy = 400, R = n >= 5 ? 300 : 250, big = n <= 4; // five or six stages: a wider ring, smaller pills
+      const pos = stages.map((_, i) => { const a = -Math.PI / 2 + (i / n) * 2 * Math.PI; return { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), a }; });
+      // Arrows run pill to pill (a gentle outward curve), leaving each pill's edge, so they stay visible however wide the labels are.
+      const widths = stages.map((sName) => Math.min(big ? 300 : 250, (big ? 40 : 34) + esc(sName).length * (big ? 19 : 15)));
+      const exitDist = (w, dx, dy, padX, padY) => Math.min(dx ? (w / 2 + padX) / Math.abs(dx) : 1e9, dy ? (40 + padY) / Math.abs(dy) : 1e9);
+      const arcs = pos.map((p, i) => {
+        const j = (i + 1) % n, q = pos[j];
+        const len = Math.hypot(q.x - p.x, q.y - p.y) || 1, dx = (q.x - p.x) / len, dy = (q.y - p.y) / len;
+        const from = exitDist(widths[i], dx, dy, 10, 10), to = exitDist(widths[j], dx, dy, 22, 22);
+        if (len - from - to < 24) return '';
+        const x1 = p.x + dx * from, y1 = p.y + dy * from, x2 = q.x - dx * to, y2 = q.y - dy * to;
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ox = mx - cx, oy = my - cy, ol = Math.hypot(ox, oy) || 1;
+        const bend = 0.22 * (len - from - to);
+        return `<path d="M${x1.toFixed(0)} ${y1.toFixed(0)} Q${(mx + (ox / ol) * bend).toFixed(0)} ${(my + (oy / ol) * bend).toFixed(0)} ${x2.toFixed(0)} ${y2.toFixed(0)}" fill="none" stroke="${accent}" stroke-width="10" stroke-linecap="round" marker-end="url(#ah)"/>`;
+      }).join('');
+      const nodes = pos.map((p, i) => { const label = esc(stages[i]); const w = widths[i]; return `<g><rect x="${(p.x - w / 2).toFixed(0)}" y="${(p.y - (big ? 40 : 34)).toFixed(0)}" width="${w}" height="${big ? 80 : 68}" rx="40" fill="${i === 0 ? accent : t.cell}" stroke="${t.border}" stroke-width="3"/><text x="${p.x.toFixed(0)}" y="${(p.y + (big ? 13 : 11)).toFixed(0)}" text-anchor="middle" font-size="${big ? (label.length > 14 ? 30 : 36) : (label.length > 14 ? 25 : 29)}" font-weight="800" fill="${i === 0 ? t.onAccent : t.ink}">${label}</text></g>`; }).join('');
+      return html(id, start, duration, track,
+        `<div class="c y">${v.title ? `<div class="h">${esc(v.title)}</div>` : ''}<svg viewBox="0 0 800 800"><defs><marker id="ah" markerWidth="4" markerHeight="4" refX="2.2" refY="2" orient="auto"><path d="M0 0L4 2L0 4z" fill="${accent}"/></marker></defs>${arcs}${nodes}</svg></div>`,
+        cardCss(accent, theme, `.y{align-items:center;gap:10px}.y svg{width:${v.title ? 540 : 600}px;height:${v.title ? 540 : 600}px;font-family:${FONT}}`),
+        { motion: 'zoom-in' });
+    }
+    case 'bars': {
+      const rows = items.slice(0, 5).map((x) => { const [label, num] = x.split('|'); return { label: label.trim(), value: Number(String(num || '').replace(/[^\d.-]/g, '')) || 0 }; });
+      const max = Math.max(...rows.map((r) => Math.abs(r.value)), 1);
+      return staged(id, start, duration, track, rows.length, (k) =>
+        `<div class="c b">${v.title ? `<div class="h">${esc(v.title)}</div>` : ''}${rows.map((r, i) =>
+          `<div class="r${i <= k ? ' on' : ''}"><span class="l">${esc(r.label)}</span><span class="bar"><i style="width:${Math.max(4, Math.round((Math.abs(r.value) / max) * 100))}%"></i></span><b>${esc(r.value.toLocaleString('en-US'))}</b></div>`).join('')}</div>`,
+      cardCss(accent, theme, `.b{gap:22px}.r{display:grid;grid-template-columns:230px 1fr 150px;align-items:center;gap:18px;opacity:.28}.r.on{opacity:1}
+.r .l{font-size:34px;font-weight:700;line-height:1.1}.r .bar{height:44px;border-radius:22px;background:${t.cell};overflow:hidden}.r .bar i{display:block;height:100%;border-radius:22px;background:${accent}}
+.r b{font-size:40px;font-weight:900;color:${accent};text-align:right}`));
     }
     case 'definition':
       return html(id, start, duration, track,
@@ -231,19 +281,60 @@ export function questionCard({ id, start, duration, track, accent, theme = 'pape
 }
 
 /** Exam drill: the worked solution, one step lit at a time, under the answer line. */
-export function answerSteps({ id, start, duration, track, accent, theme = 'paper' }, { steps, index, exam }) {
+/**
+ * Exam drill: the worked solution, one step lit at a time, under the answer line. `mode`:
+ * 'walk' (default: step `index` lit), 'all' (every step shown equally: spot the mistake), 'wrong'
+ * (step `wrong` turned red).
+ */
+export function answerSteps({ id, start, duration, track, accent, theme = 'paper' }, { steps, index = 0, exam, mode = 'walk', wrong = -1, heading }) {
   const t = themeOf(theme, accent);
   const h = 900;
   const list = steps.slice(0, 4);
+  const answer = exam?.options?.length ? `<div class="ans"><b>${ABC[exam.answerIndex]}</b><span>${esc(exam.options[exam.answerIndex])}</span></div>` : `<div class="q">${esc(exam?.question || '')}</div>`;
+  const cls = (i) => (mode === 'all' ? ' on' : mode === 'wrong' ? (i === wrong ? ' bad' : ' done') : i < index ? ' done' : i === index ? ' on' : '');
   return html(id, start, duration, track,
-    `<div class="c as"><div class="ans"><b>${ABC[exam.answerIndex]}</b><span>${esc(exam.options[exam.answerIndex])}</span></div><div class="h">Working</div>${list.map((s, i) =>
-      `<div class="r${i < index ? ' done' : i === index ? ' on' : ''}"><b>${i + 1}</b><span>${esc(s)}</span></div>`).join('')}</div>`,
+    `<div class="c as">${answer}<div class="h">${esc(heading || (mode === 'all' ? 'One step is wrong' : mode === 'wrong' ? 'The mistake' : 'Working'))}</div>${list.map((s, i) =>
+      `<div class="r${cls(i)}"><b>${mode === 'wrong' && i === wrong ? '✗' : i + 1}</b><span>${esc(s)}</span></div>`).join('')}</div>`,
     cardCss(accent, theme, `.as{gap:22px;justify-content:flex-start}
 .ans{display:flex;align-items:center;gap:24px;background:${accent};color:${t.onAccent};border-radius:28px;padding:20px 28px;font-size:46px;font-weight:900;line-height:1.1;margin-bottom:8px}
 .ans b{flex:none;width:72px;height:72px;border-radius:50%;background:${t.onAccent};color:${accent};display:flex;align-items:center;justify-content:center}
+.q{font-size:${(exam?.question || '').length > 70 ? 40 : 48}px;font-weight:800;line-height:1.2;margin-bottom:6px}
 .r{display:flex;align-items:flex-start;gap:24px;font-size:40px;font-weight:700;line-height:1.2;opacity:.3}.r.done{opacity:.7}.r.on{opacity:1}
-.r b{flex:none;width:64px;height:64px;border-radius:50%;background:${t.cell};display:flex;align-items:center;justify-content:center;font-size:36px}.r.on b{background:${accent};color:${t.onAccent}}`, { h }),
-    { y: -80, h, motion: index === 0 ? 'slide-up' : undefined });
+.r b{flex:none;width:64px;height:64px;border-radius:50%;background:${t.cell};display:flex;align-items:center;justify-content:center;font-size:36px}.r.on b{background:${accent};color:${t.onAccent}}
+.r.bad{opacity:1;color:#c43d33;text-decoration:line-through}.r.bad b{background:#e5484d;color:#fff;text-decoration:none}`, { h }),
+    { y: -80, h, motion: index === 0 && mode === 'walk' ? 'slide-up' : mode === 'all' ? 'slide-up' : undefined });
+}
+
+/** Cheat sheet: a revision card whose lines fill in one by one; the newest line is highlighted. */
+export function sheetCard({ id, start, duration, track, accent, theme = 'paper' }, { items, upTo, title = 'Cheat sheet' }) {
+  const t = themeOf(theme, accent);
+  const list = items.slice(0, 6);
+  const h = 900;
+  return html(id, start, duration, track,
+    `<div class="c sh"><div class="h">${esc(title)}</div>${list.map((it, i) =>
+      `<div class="r${i < upTo ? ' done' : i === upTo ? ' on' : ''}"><b>${esc(it.title)}</b><span>${esc(it.text)}</span></div>`).join('')}</div>`,
+    cardCss(accent, theme, `.sh{gap:16px;justify-content:flex-start}
+.r{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start;padding:14px 16px;border-radius:18px;background:${t.cell};opacity:.18}
+.r.done{opacity:.85}.r.on{opacity:1;outline:3px solid ${accent};background:${accent}22}
+.r b{font-size:38px;font-weight:900;line-height:1.1;color:${accent}}.r span{font-size:32px;font-weight:600;line-height:1.25}`, { h }),
+    { y: -80, h, motion: upTo === 0 ? 'slide-up' : undefined });
+}
+
+/** Tier list: rows S / A / B / C filling up as items are ranked; the newest item is highlighted. */
+export function tierCard({ id, start, duration, track, accent, theme = 'dark' }, { items, latest }) {
+  const t = themeOf(theme, accent);
+  const colors = { S: '#ff5a5f', A: '#ff9f43', B: '#ffd93d', C: '#8fc1ff' };
+  const rows = ['S', 'A', 'B', 'C'].map((tier) => {
+    const here = items.filter((it) => (it.tier || 'B') === tier);
+    return `<div class="row"><b style="background:${colors[tier]}">${tier}</b><div class="cells">${here.map((it) => `<span class="${it === latest ? 'new' : ''}">${esc(it.title)}</span>`).join('')}</div></div>`;
+  }).join('');
+  return html(id, start, duration, track,
+    `<div class="c tl">${rows}</div>`,
+    cardCss(accent, theme, `.tl{gap:16px;justify-content:center;padding:40px 44px}
+.row{display:flex;align-items:stretch;gap:16px;min-height:118px}.row b{flex:none;width:118px;border-radius:22px;display:flex;align-items:center;justify-content:center;font-family:'Bungee','Anton',${FONT};font-size:64px;color:#0b0b0b}
+.cells{flex:1;display:flex;flex-wrap:wrap;gap:12px;align-content:center;background:${t.cell};border-radius:22px;padding:12px}
+.cells span{font-size:34px;font-weight:800;line-height:1.1;padding:12px 18px;border-radius:16px;background:rgba(255,255,255,.1)}.cells span.new{background:${accent};color:${t.onAccent};transform:scale(1.04)}`, { pad: '40px 44px' }),
+    { motion: latest === items[0] ? 'slide-up' : undefined });
 }
 
 /** A labelled callout (common mistake, tip). */
@@ -262,7 +353,7 @@ export function flashCard({ id, start, duration, track, accent, theme = 'paper' 
   const isA = side === 'a';
   const h = 760;
   return html(id, start, duration, track,
-    `<div class="c fc${isA ? ' a' : ''}"><div class="top"><span>${isA ? 'Answer' : 'Question'}</span><span>${index + 1} / ${total}</span></div><div class="tx">${esc(isA ? card.a : card.q)}</div><div class="bot">${isA ? '' : 'say it out loud…'}</div></div>`,
+    `<div class="c fc${isA ? ' a' : ''}"><div class="top"><span>${isA ? 'Answer' : esc(card.label || 'Question')}</span><span>${index + 1} / ${total}</span></div><div class="tx">${esc(isA ? card.a : card.q)}</div><div class="bot">${isA ? '' : esc(card.hint ?? 'say it out loud…')}</div></div>`,
     cardCss(accent, theme, `.fc{justify-content:space-between;text-align:center;border-radius:60px}
 .fc.a{background:${accent};color:${t.onAccent};border-color:${accent}}
 .top,.bot{display:flex;justify-content:space-between;font-size:38px;font-weight:800;letter-spacing:3px;text-transform:uppercase;opacity:.75}.bot{justify-content:center;font-style:italic;text-transform:none;letter-spacing:0}

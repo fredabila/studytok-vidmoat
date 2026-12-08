@@ -12,7 +12,7 @@ for (const k of Object.keys(process.env)) if (/REST_API_URL|REDIS_REST_URL/.test
 
 const { kv } = await import('../server/core/kv.js');
 const db = await import('../server/core/db.js');
-const { ingest, cleanEvent, getSignals, getSession, stats, formatPerformance, EVENT_SPECS } = await import('../server/feed/events.js');
+const { ingest, cleanEvent, getSignals, getSession, stats, formatPerformance, EVENT_SPECS, weekKey, recapOf, studentStats, streakOf, hookGuidance, bestVoiceFor } = await import('../server/feed/events.js');
 const { scoreVideo, affinity, exploreRate, videoQuality, applyEvent, emptyState } = await import('../server/feed/ranking.js');
 const { saveProfile, getProgress } = await import('../server/feed/index.js');
 
@@ -178,4 +178,102 @@ test('optional predictions affect participation and leave mastery untouched', as
   assert.deepEqual(learning.participation, { n: 4, picked: 4 });
   assert.deepEqual(learning.units, {});
   assert.ok(learningFit(learning, { format: 'prediction' }).participationFit > 1);
+});
+
+test('weekly recap and level-ups: a unit crossing mastery is reported once and kept in the week', async () => {
+  const user = await saveProfile(null, { profile: { level: 'high-school' }, units: ['hs-biology-1'] });
+  const at = Date.UTC(2026, 10, 4, 10); // Wednesday 4 Nov 2026
+  assert.equal(weekKey(at), '2026-11-02', 'weeks start on Monday');
+  assert.equal(weekKey(Date.UTC(2026, 10, 1)), '2026-10-26', 'Sunday belongs to the previous Monday');
+  const vids = [];
+  for (let i = 0; i < 3; i++) vids.push(await video('explain'));
+  let ups = [];
+  for (const [i, v] of vids.entries()) {
+    const r = await ingest(user.id, { ctx: { sid: 'w' }, events: [
+      { type: 'view', videoId: v.id, at: at + i * 1000 },
+      { type: 'complete', videoId: v.id, at: at + i * 1000 + 100 },
+      { type: 'quiz_answer', videoId: v.id, correct: true, choice: 0, ms: 1500, at: at + i * 1000 + 200 },
+      { type: 'leave', videoId: v.id, pct: 1, watched: 40, dir: 'next', at: at + i * 1000 + 300 },
+    ] });
+    ups = ups.concat(r.levelUps);
+  }
+  assert.equal(ups.length, 1, 'exactly one level-up as mastery crosses 0.7');
+  assert.equal(ups[0].title, 'Cells');
+  const s = await getSignals(user.id);
+  const recap = recapOf(s, '2026-11-02');
+  assert.equal(recap.watched, 3); assert.equal(recap.completes, 3); assert.equal(recap.quizN, 3); assert.equal(recap.quizRight, 3); assert.equal(recap.minutes, 2);
+  assert.deepEqual(recap.mastered, ['Cells']); assert.equal(recap.topFormat, 'explain'); assert.equal(recap.days, 1);
+  assert.equal(recapOf(s, '2026-10-26'), null, 'an empty week has no recap');
+  const st = await studentStats(user.id, { watched: 3, progress: {}, now: at + 86400000 });
+  assert.equal(st.week.watched, 3); assert.equal(st.lastWeek, null);
+  const later = await studentStats(user.id, { watched: 3, progress: {}, now: at + 8 * 86400000 });
+  assert.equal(later.week, null); assert.equal(later.lastWeek.watched, 3);
+  assert.equal(streakOf(s, at + 3600000), 1);
+});
+
+test('leaving mid-video records the scene kind per format, the hook style, the voice and the posture', async () => {
+  const user = await saveProfile(null, { profile: { level: 'high-school' }, units: ['hs-biology-1'] });
+  const v = { id: crypto.randomUUID(), unitId: 'hs-biology-1', unitTitle: 'Cells', topic: 'biology', level: 'high-school', readyKey: 'k', status: 'ready', format: 'story', createdAt: new Date().toISOString(), duration: 40,
+    scenes: [{ id: 'hook', kind: 'hook', start: 0 }, { id: 'beat0', kind: 'beat', start: 3 }, { id: 'quizQ', kind: 'quiz', start: 25 }], voice: { voiceId: 'sage' }, musicMood: 'cinematic', lesson: { hookStyle: 'story' } };
+  await db.saveVideo(v);
+  await ingest(user.id, { ctx: { sid: 'p', posture: 'moving' }, events: [
+    { type: 'view', videoId: v.id }, { type: 'heartbeat', videoId: v.id, t: 5, posture: 'moving' },
+    { type: 'leave', videoId: v.id, t: 12, maxT: 12, pct: 0.3, watched: 12, dir: 'next', posture: 'moving' },
+  ] });
+  assert.deepEqual(await kv.hgetall('stats:format:story:leaveAt'), { beat: 1 });
+  assert.equal(Number((await kv.hgetall('stats:voice:sage')).pctSum), 30);
+  assert.equal(Number((await kv.hgetall('stats:music:cinematic')).n), 1);
+  assert.equal(Number((await kv.hgetall('stats:hook:story:biology')).n), 1);
+  const session = await getSession(user.id);
+  assert.equal(session.posture, 'moving');
+  const sig = await getSignals(user.id);
+  assert.equal(sig.postures.moving.n, 1); assert.equal(sig.hooks.story.n, 1);
+  const s = await stats({ formats: ['story'] });
+  assert.deepEqual(s.leaveAt.story, { beat: 1 }); assert.equal(s.hooks.story.n, 1); assert.equal(s.voices.sage.meanWatch, 0.3);
+});
+
+test('hook guidance and voice learning need evidence before they speak', async () => {
+  assert.deepEqual(await hookGuidance('chemistry'), { hold: [], lose: [], student: [] });
+  for (let i = 0; i < 20; i++) { await kv.hincrby('stats:hook:number:chemistry', 'n', 1); await kv.hincrby('stats:hook:number:chemistry', 'pctSum', 80); }
+  for (let i = 0; i < 20; i++) { await kv.hincrby('stats:hook:claim:chemistry', 'n', 1); await kv.hincrby('stats:hook:claim:chemistry', 'pctSum', 20); await kv.hincrby('stats:hook:claim:chemistry', 'early', 1); }
+  const g = await hookGuidance('chemistry', { hooks: { question: { n: 5, pctSum: 4.5 }, pain: { n: 6, pctSum: 2 }, secret: { n: 1, pctSum: 1 } } });
+  assert.deepEqual(g.hold, ['number']); assert.deepEqual(g.lose, ['claim']); assert.deepEqual(g.student, ['question', 'pain']);
+  assert.equal(await bestVoiceFor(['marin', 'nova']), null, 'no data: keep the format voice');
+  for (let i = 0; i < 50; i++) { await kv.hincrby('stats:voice:marin', 'n', 1); await kv.hincrby('stats:voice:marin', 'pctSum', 50); await kv.hincrby('stats:voice:nova', 'n', 1); await kv.hincrby('stats:voice:nova', 'pctSum', 70); }
+  assert.equal(await bestVoiceFor(['marin', 'nova']), 'nova', 'a clearly better voice with enough views wins');
+  assert.equal(await bestVoiceFor(['nova', 'marin']), null, 'the default stays when it is already the best');
+});
+
+test('context: on the move narration-led formats win; late at night lying down, gentle ones do', () => {
+  const rand = seeded(8);
+  const good = { views: 20, completes: 15, likes: 4, saves: 2, skips: 1, quizRight: 8, quizWrong: 2, leaves: 18, pctSum: 1500 };
+  const dense = scoreVideo({ format: 'spotmistake', topic: 'math' }, good, {}, { posture: 'moving' }, { rand });
+  const spoken = scoreVideo({ format: 'story', topic: 'math' }, good, {}, { posture: 'moving' }, { rand });
+  assert.ok(dense.parts.context < 1 && spoken.parts.context > 1, JSON.stringify([dense.parts.context, spoken.parts.context]));
+  const nightDrill = scoreVideo({ format: 'examdrill', topic: 'math' }, good, {}, { posture: 'flat', night: true }, { rand });
+  const nightExplain = scoreVideo({ format: 'explain', topic: 'math' }, good, {}, { posture: 'flat', night: true }, { rand });
+  assert.ok(nightDrill.parts.context < nightExplain.parts.context);
+  assert.equal(scoreVideo({ format: 'explain', topic: 'math' }, good, {}, {}, { rand }).parts.context, 1);
+});
+
+test('quizGuidance speaks only with evidence: too easy, too hard, or nothing; studentStats counts today and what is due', async () => {
+  const { quizGuidance } = await import('../server/feed/events.js');
+  assert.equal(await quizGuidance('law'), null, 'no data, no note');
+  await kv.hincrby('stats:format:explain:law', 'quizRight', 18); await kv.hincrby('stats:format:flashcards:law', 'quizRight', 10); await kv.hincrby('stats:format:explain:law', 'quizWrong', 2);
+  assert.match(await quizGuidance('law'), /make them harder/);
+  await kv.hincrby('stats:format:explain:economics', 'quizRight', 6); await kv.hincrby('stats:format:explain:economics', 'quizWrong', 16);
+  assert.match(await quizGuidance('economics'), /make them clearer/);
+  await kv.hincrby('stats:format:explain:space', 'quizRight', 14); await kv.hincrby('stats:format:explain:space', 'quizWrong', 8);
+  assert.equal(await quizGuidance('space'), null, 'a healthy mix needs no note');
+
+  const user = await saveProfile(null, { profile: { level: 'high-school', program: 'Biology' }, units: ['hs-biology-1'] });
+  const v1 = await video('explain'), v2 = await video('rapid');
+  const now = new Date().setUTCHours(12, 0, 0, 0); // noon, so +25 minutes stays on the same UTC day
+  await ingest(user.id, { ctx: { sid: 'g' }, events: [{ type: 'view', videoId: v1.id, at: now }, { type: 'view', videoId: v2.id, at: now + 500 }, { type: 'quiz_answer', videoId: v1.id, correct: false, choice: 0, ms: 500, at: now + 900 }] });
+  const st = await studentStats(user.id, { progress: await getProgress(user.id), now: now + 1000 });
+  assert.equal(st.today, 2); assert.equal(st.goal, 3);
+  assert.equal(st.due, 0, 'a wrong answer comes back in 20 minutes, not yet');
+  const later = await studentStats(user.id, { progress: await getProgress(user.id), now: now + 25 * 60 * 1000 });
+  assert.equal(later.due, 1, 'and then it is due');
+  assert.equal(later.today, 2, 'same day');
 });

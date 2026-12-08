@@ -2,7 +2,7 @@
 //  - Upstash Redis (production / Vercel): used when UPSTASH_REDIS_REST_URL + _TOKEN, or the
 //    KV_REST_API_URL + _TOKEN pair that Vercel's Upstash integration sets, are present.
 //  - A local in-memory store persisted to data/kv.json (development, tests), which mimics the
-//    handful of Redis commands StudyTok uses, with the same return shapes as @upstash/redis.
+//    handful of Redis commands StudyGraph uses, with the same return shapes as @upstash/redis.
 
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -96,13 +96,22 @@ class LocalKV {
   }
   async zincrby(k, by, m) { if (!this.data.has(k)) this.data.set(k, new Map()); const z = this.data.get(k); z.set(m, (z.get(m) || 0) + by); this.persist(); return z.get(m); }
   async zrem(k, ...ms) { const z = this.data.get(k); let n = 0; for (const m of ms) n += z?.delete(m) ? 1 : 0; this.persist(); return n; }
+  async scan(cursor, opts = {}) {
+    const re = new RegExp('^' + String(opts.match || '*').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+    return ['0', [...this.data.keys()].filter((k) => re.test(k))];
+  }
+  async zcard(k) { return this.data.get(k)?.size || 0; }
+  async zcount(k, min, max) { let n = 0; for (const s of (this.data.get(k) || new Map()).values()) if (s >= min && s <= max) n++; return n; }
   async zrange(k, start, stop, opts = {}) {
     const z = this.data.get(k);
     if (!z) return [];
-    const sorted = [...z].sort((a, b) => (opts.rev ? b[1] - a[1] : a[1] - b[1])).map(([m]) => m);
-    return sorted.slice(start, stop === -1 ? undefined : stop + 1);
+    const sorted = [...z].sort((a, b) => (opts.rev ? b[1] - a[1] : a[1] - b[1])).slice(start, stop === -1 ? undefined : stop + 1);
+    // Like Upstash: withScores gives a flat [member, score, member, score…] list.
+    return opts.withScores ? sorted.flat() : sorted.map(([m]) => m);
   }
   async hincrby(k, f, n) { const h = this.data.get(k) || {}; h[f] = (h[f] || 0) + n; this.data.set(k, h); this.persist(); return h[f]; }
+  async hset(k, fields) { const h = this.data.get(k) || {}; let n = 0; for (const [f, v] of Object.entries(fields || {})) { if (!(f in h)) n++; h[f] = v; } this.data.set(k, h); this.persist(); return n; }
+  async hdel(k, ...fields) { const h = this.data.get(k); let n = 0; if (h) for (const f of fields) if (f in h) { delete h[f]; n++; } this.persist(); return n; }
   async hgetall(k) { const h = this.data.get(k); return h && Object.keys(h).length ? { ...h } : null; }
   async lpush(k, ...vs) { const l = this.data.get(k) || []; l.unshift(...vs.reverse()); this.data.set(k, l); this.persist(); return l.length; }
   async ltrim(k, start, stop) { const l = this.data.get(k) || []; this.data.set(k, l.slice(start, stop === -1 ? undefined : stop + 1)); this.persist(); return 'OK'; }
@@ -119,6 +128,18 @@ if (process.env.VERCEL && !usingRedis) {
 export const kv = usingRedis
   ? new Redis({ url: redisCreds.url, token: redisCreds.token })
   : new LocalKV(process.env.STUDYTOK_KV_FILE === 'memory' ? null : join(config.dataDir, 'kv.json'));
+
+/** Every key matching a glob pattern (SCAN; admin jobs only, never on a request path). */
+export async function scanKeys(pattern, limit = 10000) {
+  const out = [];
+  let cursor = '0';
+  do {
+    const [next, keys] = await kv.scan(cursor, { match: pattern, count: 1000 });
+    out.push(...keys);
+    cursor = String(next);
+  } while (cursor !== '0' && out.length < limit);
+  return out;
+}
 
 /** Write pending local changes to disk (no-op for Redis). */
 export function flushKv() { if (kv instanceof LocalKV) kv.flush(); }

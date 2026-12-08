@@ -2,23 +2,76 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "outputDirectory": "public",
+  "ignoreCommand": "if [ \"$VERCEL_GIT_COMMIT_REF\" = \"main\" ]; then exit 1; else exit 0; fi",
   "functions": {
     "api/index.js": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "includeFiles": "{content/**/pack.md,server/assets/fonts/**}"
     }
   },
   "redirects": [
     {
       "source": "/:path((?!api/).*)",
-      "has": [{ "type": "host", "value": "studytok-vidmoat.vercel.app" }],
-      "destination": "https://studytok.vidmoat.com/:path",
+      "has": [
+        {
+          "type": "host",
+          "value": "studytok.vidmoat.com"
+        }
+      ],
+      "destination": "https://study-graph.com/:path",
+      "permanent": true
+    },
+    {
+      "source": "/:path((?!api/).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "studytok-vidmoat.vercel.app"
+        }
+      ],
+      "destination": "https://study-graph.com/:path",
+      "permanent": true
+    },
+    {
+      "source": "/:path((?!api/).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "www.study-graph.com"
+        }
+      ],
+      "destination": "https://study-graph.com/:path",
       "permanent": true
     }
   ],
   "rewrites": [
     {
+      "source": "/a/:id",
+      "destination": "/api/index?__path=a/:id"
+    },
+    {
+      "source": "/@:handle",
+      "destination": "/api/index?__path=c/:handle"
+    },
+    {
+      "source": "/og/c/:file",
+      "destination": "/api/index?__path=og/c/:file"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/index?__path=sitemap.xml"
+    },
+    {
+      "source": "/og/v/:file",
+      "destination": "/api/index?__path=og/v/:file"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/index?__path=:path*"
+    },
+    {
+      "source": "/v/:id",
+      "destination": "/api/index?__path=v/:id"
     }
   ],
   "headers": [
@@ -66,6 +119,10 @@
     {
       "path": "/api/cron/topup",
       "schedule": "17 4 * * *"
+    },
+    {
+      "path": "/api/cron/remind",
+      "schedule": "0 * * * *"
     }
   ]
 }

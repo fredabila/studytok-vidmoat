@@ -1,4 +1,4 @@
-// StudyTok's data model on top of kv.js. All functions are async and safe to call from
+// StudyGraph's data model on top of kv.js. All functions are async and safe to call from
 // separate serverless instances: counters use HINCRBY, memberships use sets.
 //
 // Keys
@@ -9,9 +9,11 @@
 //   covered:{topic}       LIST  recent lesson titles/subtopics (to keep lessons varied)
 //   user:{id}             JSON  { id, createdAt, interests }
 //   user:{id}:seen|served|liked   SET
+//   users                 ZSET  every user id scored by join time; users:active scored by last activity
 //   media:{url}           JSON  imported stock media, keyed by stock download URL
 
 import { kv } from './kv.js';
+import { indexLesson } from './search.js';
 
 const STALE_GENERATING_MS = 6 * 60 * 1000; // a generation that ran longer than this was cut off
 
@@ -41,6 +43,8 @@ export async function markReady(v) {
   const entry = { score: Date.parse(v.createdAt), member: v.id };
   if (v.level) await kv.zadd(`ready:any:${v.level}`, entry);
   await kv.zadd('ready:any', entry);
+  if (v.unitId) await kv.zadd(`ready:unit:${v.unitId}`, entry); // course profiles list lessons by unit (feed/channels.js)
+  await indexLesson(v); // Explore search (core/search.js)
   if (v._poolOnly) return; // backfill: already filed under its unit and counted
   await kv.zadd(`ready:${v.readyKey}`, entry);
   await kv.hincrby('stats:library', 'ready', 1);
@@ -62,8 +66,26 @@ export async function readyCount() {
 }
 
 const STAT_FIELDS = ['views', 'completes', 'likes', 'skips', 'watchSec', 'quizRight', 'quizWrong', 'saves', 'leaves', 'pctSum', 'loops', 'less', 'impressions', 'rewatches'];
-export async function getStats(id) {
-  const h = (await kv.hgetall(`video:${id}:stats`)) || {};
+// Evidence decays: counters are also kept per month (`<key>:m<YYYYMM>`), and a read blends this
+// month and last at full weight with everything older at OLD_WEIGHT, so a video that did well
+// with its first viewers a season ago does not keep that score forever.
+export const OLD_WEIGHT = 0.35;
+export const monthOf = (at = Date.now()) => new Date(at).toISOString().slice(0, 7).replace('-', '');
+const prevMonth = (m) => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(4)); return mo === 1 ? `${y - 1}12` : `${y}${String(mo - 1).padStart(2, '0')}`; };
+/** A hash's counters with older evidence shrunk: recent (this month + last) + OLD_WEIGHT × the rest. */
+export async function blendedHash(key, { now = Date.now(), fields = null } = {}) {
+  const m0 = monthOf(now), m1 = prevMonth(m0);
+  const [total, a, b] = await Promise.all([kv.hgetall(key), kv.hgetall(`${key}:m${m0}`), kv.hgetall(`${key}:m${m1}`)]);
+  if (!total) return null;
+  const out = {};
+  for (const f of fields || Object.keys(total)) {
+    const all = Number(total[f]) || 0, recent = (Number(a?.[f]) || 0) + (Number(b?.[f]) || 0);
+    out[f] = Math.round((recent + OLD_WEIGHT * Math.max(0, all - recent)) * 100) / 100;
+  }
+  return out;
+}
+export async function getStats(id, { now = Date.now() } = {}) {
+  const h = (await blendedHash(`video:${id}:stats`, { now, fields: STAT_FIELDS })) || {};
   return Object.fromEntries(STAT_FIELDS.map((f) => [f, Number(h[f]) || 0]));
 }
 export const incrStat = (id, field, by = 1) => kv.hincrby(`video:${id}:stats`, field, by);
@@ -78,7 +100,27 @@ export const getCovered = (topic) => kv.lrange(`covered:${topic}`, 0, 199);
 
 // ---------------------------------------------------------------- users
 export const getUser = (id) => kv.get(`user:${id}`);
+/** The next member number (#1 was the first student to join). Atomic across instances. */
+export const nextMemberNo = () => kv.hincrby('members', 'count', 1);
+/** member number -> user id, so invite links (?ref=12) resolve. */
+export const indexMember = (user) => (user?.memberNo ? kv.set(`member:${user.memberNo}`, user.id) : null);
+export const userIdByMemberNo = (no) => (Number.isInteger(no) && no > 0 ? kv.get(`member:${no}`) : null);
+/** Referrals: who invited whom, and how many each member has brought in. */
+export const referralCount = async (memberNo) => Number((await kv.hgetall('referrals'))?.[String(memberNo)]) || 0;
+/** Gives a user without a number the next one (students from before numbers existed, in order of their next visit). */
+export async function ensureMemberNo(user) {
+  if (!user || user.memberNo) return user;
+  const memberNo = await nextMemberNo();
+  const fresh = (await kv.get(`user:${user.id}`)) || user;
+  if (fresh.memberNo) return fresh;
+  const next = { ...fresh, memberNo };
+  await kv.set(`user:${user.id}`, next);
+  await indexMember(next);
+  return next;
+}
 export const saveUser = (u) => kv.set(`user:${u.id}`, u);
+/** Lists a user in the `users` index (scored by join time) so admin jobs can walk every student. */
+export const indexUser = (u) => kv.zadd('users', { score: Date.parse(u.createdAt) || Date.now(), member: u.id });
 
 export const addToSet = (userId, set, ...ids) => (ids.length ? kv.sadd(`user:${userId}:${set}`, ...ids) : 0);
 export const removeFromSet = (userId, set, ...ids) => (ids.length ? kv.srem(`user:${userId}:${set}`, ...ids) : 0);

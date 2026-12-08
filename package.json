@@ -1,9 +1,12 @@
 {
-  "name": "studytok",
+  "name": "studygraph",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/fredabila/studytok-vidmoat" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fredabila/studytok-vidmoat"
+  },
   "description": "A TikTok-style feed of short study videos, generated on the fly with the Vidmoat API and played live in the Vidmoat embed player (no MP4 exports).",
   "type": "module",
   "engines": {
@@ -14,12 +17,17 @@
     "dev": "node --env-file-if-exists=.env --watch server/index.js",
     "test": "node --test test/*.test.js",
     "warm": "node --env-file-if-exists=.env scripts/warm.mjs",
-    "preview": "node --env-file-if-exists=.env scripts/preview.mjs"
+    "preview": "node --env-file-if-exists=.env scripts/preview.mjs",
+    "promo": "node --env-file-if-exists=.env scripts/promo.mjs",
+    "content:check": "node scripts/content-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
+    "@resvg/resvg-js": "^2.6.2",
     "@upstash/redis": "^1.41.0",
     "@vercel/functions": "^3.11.0",
+    "satori": "^0.18.3",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   }
 }

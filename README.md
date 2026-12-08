@@ -1,10 +1,12 @@
-# StudyTok
+# StudyGraph
 
-**Live at [studytok.vidmoat.com](https://studytok.vidmoat.com)**, a Vidmoat product, open source under the MIT licence.
+> **StudyGraph was called StudyTok until November 2026.** The app, the docs and everything students see now say StudyGraph. A few internal names keep the old one on purpose, so nothing breaks: the `STUDYTOK_*` environment variables, this repository's name, and the `st_` keys in browsers and cookies (renaming them would sign everyone out). The old address, `studytok.vidmoat.com`, redirects permanently to `study-graph.com`.
+
+**Live at [study-graph.com](https://study-graph.com)**, a Vidmoat product, open source under the MIT licence.
 
 A TikTok-style vertical feed of short study videos that follows **your actual syllabus**.
 Students pick their level (middle school to postgraduate, professional, or just curious), their
-country, school and course or subjects, and the exam they are preparing for. StudyTok matches the
+country, school and course or subjects, and the exam they are preparing for. StudyGraph matches the
 course to a built-in catalog, or **researches what that institution teaches** (Claude with web
 search), then generates narrated lessons unit by unit as they scroll. Videos are made with the
 [Vidmoat API](https://developer.vidmoat.com/developer/docs) and play **live in Vidmoat's embed
@@ -23,9 +25,21 @@ feed request ─► algorithm picks units ─► best unseen ready video for tha
    -> commands -> POST /v1/projects (1 call) -> GET ?view=document -> Redis -> /embed/player
 ```
 
-## Eight video formats (25 to 50 seconds each)
+## How a lesson is made well
 
-Every lesson is written in one of eight **formats** (`server/formats.js`), each with its own
+Each unit gets a **study plan** (its concepts in teaching order, with objectives, key terms,
+misconceptions, example ideas and the exam angle, plus a glossary), written once per level and
+followed by every episode, so videos progress deliberately and use the same words. Every batch
+then passes a **reviewer model** that checks facts, the quick check and the level, applies
+small fixes and drops anything unsound. Every ready lesson carries **notes**: objective, points,
+definitions, the quick check and the takeaway, one tap from *Why*. Visuals lean on structured
+cards (`cycle`, `bars`, `steps`, `compare`, `timeline`) that always render cleanly, with free-hand
+diagrams kept for what needs drawing. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#3b-lesson-materials-lessonsplanjs-lessonsreviewjs-feedindexjs-notesof).
+
+## Thirty-two video formats (15 to 50 seconds each)
+
+Every lesson is written in one of thirty-two **formats** (`server/video/formats.js`), each with its own
 structure, typography, caption preset, colour grade, transitions, music mood, narrator voice and
 card theme, so the feed feels like TikTok rather than one template on repeat:
 
@@ -40,6 +54,73 @@ card theme, so the feed feels like TikTok rather than one template on repeat:
 | **Why?** | One big why, answered as BECAUSE → WHICH MEANS → SO. Archivo Black, teal grade, zoom cuts. |
 | **DM thread** | A student texts a tutor; the answer unfolds bubble by bubble. Inter, matte grade, push cuts. |
 
+The second wave adds the hooks short video runs on: **3 levels** (kid → student → expert),
+**Spot the mistake** (a worked answer with one wrong step, held while you hunt), **Tier list**,
+**This or that**, **POV** ("you are a red blood cell"), **Hot take**, **Countdown** (3 → 1),
+**Speedrun** (the unit in 30 s), **Guess first** (the question before any teaching) and
+**Would you rather**; and a third wave shaped by the event data: **One thing** (15 s),
+**Cheat sheet**, **Predict** (what happens next?), **Analogy**, **Mistakes**, **Timeline** and
+**Challenge** (ten seconds). A fourth wave is for tired brains and curious ones: **Like I am
+five** (the kid version, then the real one), **Mnemonic** (a memory hook that fills a card),
+**In real life** (three places you will meet the idea), **What if** (a counterfactual chain),
+**Wait, what?** (one astonishing true fact), **Before and after** and **True or false**. The
+writer labels each hook's style and is told which styles hold attention on the topic; it rotates
+them and opens a loop in every episode that it closes late. Full table in
+[docs/FORMATS.md](docs/FORMATS.md).
+
+**Breathers.** When the events say a student is about to drop off (two early leaves in a row,
+three wrong answers, a long session with nothing light), the next slot is a *breather*: one
+short, fun, still-accurate video from next door to their subject (animal superpowers for a
+biology student, famous bugs for computer science), written in a light format with no exam
+framing, then straight back to the syllabus. Never two within six videos, never counted towards
+mastery, and switched off for anyone who says "less" to them. See
+[docs/ALGORITHM.md](docs/ALGORITHM.md#breathers).
+
+**Finding things.** The Library's title, tabs and search box stay on screen while the page
+scrolls; the tabs show counts; one search box filters units, packs, saved lessons and history
+with match counts per tab and a one-tap "add as a topic" when nothing matches; long lists scroll
+inside a bounded box rather than making the page endless; keyboard users get `/` for search and
+arrow keys on the tabs.
+
+**A learning profile.** Ported from StudyGraph's learning-style questionnaire: students can
+say how they like to learn (seeing, hearing, reading, doing), and the profile then follows what
+they measurably finish and get right per way in, nudges the feed towards it (a calibrated
+rule) and shows them the result with a suggestion. See
+[docs/ALGORITHM.md](docs/ALGORITHM.md#learning-profile-feedlearningjs-from-studygraph).
+
+**Lessons in your world.** Students say what they are into outside school (football, music,
+gaming, food…), and the feed also works it out from what they finish, like, skip, search and ask.
+Some lessons are then set there: the same syllabus through a free kick or a recipe. The rules are
+fixed and explainable, with no randomness. See
+[docs/ALGORITHM.md](docs/ALGORITHM.md#worlds-what-the-student-is-into-outside-school-feedworldsjs).
+
+**Mini games.** Between lessons, and on demand from the Library, ten games built from lessons
+the student has watched. Five arcade ones: Save Noti (guess the word before the balloons run
+out), Flip and match (a memory game), Unscramble, Pop it (pop only the bubbles that belong) and
+Word hunt. Five quick checks: match it, put it in order, sort it, a timed true-or-false round
+and fill the gap. Which game comes next, what it drills and how often adapt to the student. Results move mastery and send missed lessons back as recall cards. See
+[docs/ALGORITHM.md](docs/ALGORITHM.md#mini-games-feedgamesjs).
+
+**An interactive player.** The app edits the lesson document before Vidmoat's player gets it,
+and re-sends it live: recall mode blanks the key terms out of the on-screen text and mutes the
+narration until you tap to reveal (retrieval practice from any explainer, no new video made),
+chapter marks on the progress bar jump between scenes, your quiz answer is stamped into the video
+over the reveal, and captions, music and narration audio switch on or off in Tune.
+
+**Recall cards.** A quick check answered wrong comes back as a card in the feed: after 30
+minutes, then two days later; right twice and it is retired, wrong and it returns sooner. The
+Library lists the questions to fix. See [docs/ALGORITHM.md](docs/ALGORITHM.md#recall-cards-your-mistakes-come-back).
+
+**Exam countdown and openers.** With an exam date, the feed shifts towards revision over the
+last 45 days and a countdown appears. The first card of a visit can be a welcome back (with a
+gentler first page after days away), the exam countdown, or what happened last time.
+
+**Moments.** Every so often (never before the fourth lesson of a session, at most one every six
+lessons and three a day) the feed shows an animated card from Noti: a tip about the app that fits
+where the student is (save a lesson, teach the feed, install it, turn on reminders), a piece of
+news, or an offer (free lessons left, invite a classmate). Offers and news can be posted at
+runtime without a deploy. See [docs/ALGORITHM.md](docs/ALGORITHM.md#moments).
+
 Claude writes each batch of episodes in a rotation of formats weighted by topic (maths leans on
 exam drills, history on stories) and steered away from what the unit used most recently; the
 feed also never serves the same format twice in a row. Each video carries a format badge.
@@ -53,12 +134,34 @@ each key term, a clock under think pauses, a ding on the answer, and a CC0 music
 format's mood, ducked under the voice. `npm run preview -- --format=<id>` builds the sample
 lesson of any format (`server/lessons/samples.js`) into a real project and saves frames.
 
+## Community packs (`content/`)
+
+StudyGraph is open source, so anyone can bring their own material: the ideas of a book they are
+reading, notes from a course, what their project or organisation does. A *pack* is one
+Markdown file, `content/<slug>/pack.md`, with a strict format (frontmatter, an About, 2-12
+units written in your own words, facts, an optional quiz bank) and an optional `assets/` folder
+of labelled images and clips under strict rules (sizes, formats, licences, a `shows`
+description for every file). `npm run content:check` validates it and runs on every pull request.
+
+Once merged, the pack is a course a student can add from the Explore tab or by
+opening `https://study-graph.com/?pack=<slug>`. Lessons are written from the pack's own
+units and facts, its assets can appear in the videos (`visual.query: "asset:<file>"`), and
+every lesson shows "From <author> · <title>" with the author's link and call to action in the
+*Why* sheet. Nothing is generated until a student adds the pack. The format and the rules are in
+[content/README.md](content/README.md); [content/meditations-marcus-aurelius](content/meditations-marcus-aurelius/pack.md)
+is a worked example.
+
 ## The app
 
 * **Installable (PWA)**: a manifest, maskable icons and a service worker (`public/sw.js`)
-  that caches the app shell (never the API), so StudyTok installs to the home screen and opens
-  full screen. Profile → *Install StudyTok* (Android/desktop), or Share → *Add to Home Screen*
+  that caches the app shell (never the API), so StudyGraph installs to the home screen and opens
+  full screen. Profile → *Install StudyGraph* (Android/desktop), or Share → *Add to Home Screen*
   on iPhone.
+* **Native feel** (`public/native.js`): the phone's Back closes the sheet or comments panel on
+  top instead of leaving the app; sheets pull down to dismiss; short haptics on likes, answers
+  and pull-to-refresh (Android); the status bar follows the screen; the app icon shows how many
+  lessons are due for review; press feedback and no text selection or long-press menus on
+  controls; home-screen shortcuts (Feed, Library, Explore) that focus the running app.
 * **Feed controls**: a paging controller, not native scroll-snap. Drag or flick one lesson at
   a time; on desktop one wheel/trackpad gesture moves exactly one lesson (momentum is ignored),
   plus ↑/↓ keys and on-screen buttons. Tap to pause, double-tap to like, tap answers during the
@@ -66,14 +169,81 @@ lesson of any format (`server/lessons/samples.js`) into a real project and saves
 * **Tabs**: For You · Library (course progress rings, saved, history) · Profile (sign-in,
   install, edit studies). Each lesson shows "Unit n of N", and a *Why* sheet explains why the
   algorithm picked it.
-* **Landing page**: new visitors see what StudyTok is (sample cards of every format, how it
+* **Landing page**: new visitors see what StudyGraph is (sample cards of every format, how it
   works, what's inside), an *Install the app* button and *Continue with Vidmoat*, with a footer
   crediting Vidmoat, a Buzz Innovations Ltd. company, and linking to this repository.
-* **Sign in with Vidmoat** (required by default): identity only. StudyTok requests just the
+* **Age**: onboarding asks who the profile is for and their age. Vidmoat accounts are for
+  adults, so anyone under 18 is set up by a parent or guardian ("My child") on the adult's
+  account, with consent recorded; under-13s get their own, gentler lessons (own lesson key, no
+  opinion-led formats) and the writer is told the viewer's age for every episode.
+* **Credits**: each student's first `STUDYTOK_FREE_VIDEOS` (15) videos are made on your Vidmoat
+  key; then they connect their own Vidmoat account (*Use my Vidmoat account*: the same OAuth
+  flow with the generation scopes, tokens sealed at rest) and every video they trigger spends
+  their credits. When they run out, the app points them to credit packs or a plan upgrade on
+  Vidmoat; the shared library keeps playing meanwhile. See [docs/BILLING.md](docs/BILLING.md).
+* **Sign in with Vidmoat** (required by default): identity only. StudyGraph requests just the
   read-only `account.read` scope, reads the account's name and email once and discards the
   tokens, so it can never spend a student's Vidmoat credits. The account is the student's
   identity across devices. Set `STUDYTOK_REQUIRE_SIGNIN=false` to allow guest profiles again
   (local development without a Vidmoat account).
+
+## Learning tools
+
+* **Ask about this lesson** (⋯ menu): a private question to a tutor that has the lesson in front
+  of it (`server/feed/ask.js`): short answers, school-safe, gentler for under-13s, 30 a day. When
+  a short extra lesson would help, one tap turns it into a topic in the student's feed. Every
+  question is counted per lesson (`asks`), a sign that something in it did not land.
+* **I'm confused** (⋯ menu): the student taps the part of the lesson that lost them (or asks
+  anything) and gets a simpler explanation of exactly that part, plus the topic to learn first
+  when there is one. Which parts confuse students is counted per lesson (`video:<id>:confusion`).
+* **Create study materials** (⋯ menu): flashcards, practice questions and a summary written from
+  that lesson only, made once and shared (`server/feed/study.js`); built from the lesson's own
+  fields when no model is available.
+* **Study collections** (Library → Saved): saved lessons sort themselves by subject, plus "To
+  revisit" for lessons whose quick check was missed; any collection plays as a revision playlist.
+* **Streaks count learning**: a day counts when a lesson is finished, a question answered, a mock
+  exam taken or the tutor asked, not for opening the app or scrolling.
+* **Exam mode** (Library): a countdown to the exam date from setup, readiness per unit (mastery),
+  today's focus (more units a day as the exam nears) and a **mock exam** of up to 10 questions
+  from lessons the student has watched, weakest units first. Answers count like quick checks.
+* **Speed** (Tune): 0.75x to 1.5x. The lesson's document is retimed in the app
+  (`public/retime.js`) and the player wrapper converts times back, so no new video is made.
+* **Data saver** (Tune, or Auto with the phone's data-saving mode): the next lesson is not
+  preloaded and the music is left out. Offline viewing is not possible: lessons are played live
+  from their media, there are no MP4 files to store.
+* **Comments** (adults only), TikTok-style: a bottom sheet over the playing lesson, most liked
+  first, likes, one level of replies, each comment tagged as a question, explanation, correction
+  or tip (with filters). Questions get a public answer from the **StudyGraph Tutor**
+  within seconds, written with that lesson in front of it, so later viewers see it too (capped at
+  40 a lesson a day). Every comment is checked before it appears (no links or contact details,
+  then a model that fails closed), rate-limited, hidden after three reports, deletable by its
+  author (`server/feed/comments.js`).
+
+## Notifications
+
+Asked when the app opens and right after signing in (our own card first, because browsers only
+show their dialog after a tap; already allowed means the device is re-subscribed silently; "Not
+now" waits 3, then 7, then 30 days; on an iPhone in Safari it explains Add to Home Screen).
+What is sent (`server/core/push.js`, `server/feed/notify.js`):
+
+* **Replies** (at once): the AI tutor answered your question, someone replied to your comment.
+  Held during quiet hours and delivered in the morning; at most 4 a day.
+* **One study nudge a day at most**, at the hour the student usually studies, picked in this
+  order: streak about to end · exam countdown on milestone days, naming the weakest unit · units
+  due for review · quick-check questions to fix · new lessons in a course they follow · a
+  comeback after 3-13 quiet days, naming their next lesson.
+* **Quiet hours** in the student's time zone: 22:00-07:00, under-18s 21:00-07:00, under-13s
+  20:00-08:00.
+* **Back-off**: nudges ignored (no visit after them) space out to every 2 days after 3, weekly
+  after 6, and stop after 10 until the student comes back. Opens are counted per kind
+  (`push_open_<kind>`), so the mix can be tuned.
+
+## Age rules
+
+`server/core/safety.js` decides, the API enforces it and the app hides what does not apply
+(`/api/me` → `user.can`). Under 18 (always set up by a parent or guardian): no comments (neither
+reading nor writing), no uploaded course pictures; Ask is available. Under 13 also get gentler
+lessons and tutor answers.
 
 ## Personalization
 
@@ -125,9 +295,19 @@ their signals); not the same format twice in a row; lighter formats late in a se
 formats after wrong answers and exam drills on a right streak; a small bonus for new videos.
 The *Why* sheet shows the parts.
 
+**Review sessions.** When spaced repetition brings a unit back, the feed serves retrieval
+practice (flashcards, true or false, a ten-second challenge, an exam drill) from a separate
+review pool written for recall, not another explainer; and the writer is told when a topic's
+quick checks are too easy or too hard. **Daily goal**: three lessons a day, shown as a ring on
+the Profile and Library, with Noti warning when a streak is about to lapse or units are due.
+See [docs/ALGORITHM.md](docs/ALGORITHM.md#review-sessions-retrieval-practice).
+
 ## Events
 
-The app reports everything a viewer does, TikTok-style: impressions, view starts, 5-second
+The app reports everything a viewer does, plus coarse device context (with permission, a one-word
+posture from the motion sensors: held, lying flat, moving; a drop pauses the video). Per-scene
+drop-off, hook-style, voice and music performance feed back into the writer, the narrator choice
+and the ranking's context term. The app reports it TikTok-style: impressions, view starts, 5-second
 heartbeats, scene changes, pauses, loops, how far each video got and how it was left, quiz
 timing and answers, reactions, "less", sheet opens, every preference change, library and
 profile use, install prompts, sessions. `server/feed/events.js` folds them into per-video,
@@ -144,8 +324,18 @@ The full taxonomy is [docs/EVENTS.md](docs/EVENTS.md).
 * **Generate ahead**: each feed request also starts the units likely to come next
   (`STUDYTOK_READY_AHEAD`, default 3 per viewer).
 * **Caches**: stock imports, the sound-effects kit and a music pool are imported once and reused.
-* **Cron**: `/api/cron/topup` (daily on Vercel) keeps the most-watched units stocked.
+* **Cron**: `/api/cron/topup` (daily on Vercel) keeps the most-watched units stocked;
+  `/api/cron/remind` sends Web Push reminders (streak at risk, reviews due) to students who
+  installed the app and opted in (`docs/ARCHITECTURE.md`, "Reminders"; needs VAPID keys).
 * `npm run warm -- 1 cat:hs-biology --level=high-school --exam=WASSCE` pre-generates a course.
+
+## Playback performance
+
+The live player decodes every layer in the browser, so documents are kept light: one live
+player at a time (the next preloads at the halfway point), the ambient clip is cut out under
+full-bleed footage, grades apply to one layer, footage is capped at 720p
+(`STUDYTOK_FOOTAGE_MAX`) while images stay sharp, and projects run at 24 fps (`STUDYTOK_FPS`).
+Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#playback-performance).
 
 ## Costs per new video
 
@@ -187,6 +377,8 @@ npm test
 
 ## Deploy to Vercel
 
+Only `main` builds (see `ignoreCommand` in `vercel.json`): open a pull request and merge it to ship.
+
 `public/` is served as static files, and `api/index.js` is one Vercel Function for every `/api/*`
 route (`vercel.json`). Generation and research keep running after the response via `waitUntil()`.
 
@@ -195,9 +387,12 @@ route (`vercel.json`). Generation and research keep running after the response v
    prefix works; `/api/health` shows which variable it found.
 3. **Environment variables**: `VIDMOAT_API_KEY` (required), `ANTHROPIC_API_KEY` (recommended),
    `CRON_SECRET` (any random string, for the daily top-up), and any tuning from `.env.example`.
-   **Sign in with Vidmoat** needs no setup: on the first sign-in StudyTok registers its own OAuth
+   **Sign in with Vidmoat** needs no setup: on the first sign-in StudyGraph registers its own OAuth
    client with Vidmoat (`POST /api/oauth/register`, once per domain) and keeps it in Redis.
 4. **Deploy**, then open `/api/health`: `"ok": true`, `"storage": "redis"`, `"lessons": "claude"`.
+5. **Optional: a Google Sheet of your students.** StudyGraph can mirror every student, every join
+   and a daily summary into a spreadsheet you own, written through a tiny Apps Script, so there
+   is no database or admin panel to run. Setup in [scripts/sheet/README.md](scripts/sheet/README.md).
 
 ## Files
 
@@ -225,8 +420,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a request walkthrough and
 * **Sound**: browsers allow sound only after a tap; onboarding counts as one, and returning
   viewers get a single "Tap to start" screen.
 
+## Help and FAQ
+
+Plain-language answers for students and parents (what StudyGraph is, how the feed chooses, quiz holds, credits, installing, privacy and data deletion) are in [docs/FAQ.md](docs/FAQ.md).
+
 ## Contributing and license
 
-StudyTok is open source under the [MIT license](LICENSE). Issues and pull requests are
+StudyGraph is open source under the [MIT license](LICENSE). Issues and pull requests are
 welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Built by
 [Vidmoat](https://www.vidmoat.com), a Buzz Innovations Ltd. company.

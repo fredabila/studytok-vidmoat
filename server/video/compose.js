@@ -11,9 +11,12 @@
 // The app overlays its own header (top ~8%) and title block (bottom ~18%), so content stays
 // between roughly y = -760 and y = +560.
 
+import { config } from '../core/config.js';
 import { topic as topicOf } from '../curriculum/topics.js';
 import { format as formatOf, scenesFor } from './formats.js';
-import { teachingVisual, MOTION_TRACK, stampCard, numberCard, recapCard, questionCard, answerSteps, calloutCard, flashCard, chatThread } from './visuals.js';
+import { teachingVisual, MOTION_TRACK, stampCard, numberCard, recapCard, questionCard, answerSteps, calloutCard, flashCard, chatThread, tierCard, sheetCard, CARD } from './visuals.js';
+// Captions under a teaching card start this far down (the card's bottom edge plus two caption lines' clearance).
+const CAPTIONS_UNDER_CARD = CARD.y + CARD.h / 2 + 270;
 import { isTeachingVisual } from '../lessons/schema.js';
 
 export const W = 1080;
@@ -25,9 +28,11 @@ const TAIL = 1.2;            // after the narration ends
 const REVEAL_SEC = 2.6;
 
 // Higher trackIndex draws on top. Track 2 is the default audio track (A1).
-const T = { ambient: 0, media: 1, scrim: 3, card: 4, quizDim: 5, captions: 6, headline: 7, quizBox: 8, quizOk: 9, quizText: 10, quizTextOk: 11, chrome: 12, chromeText: 13, voice: 15, sfx: 16 };
+// Higher tracks draw on top. A scene's dim (4) sits under its card (5), so cards stay bright; captions (6) sit above both.
+const T = { ambient: 0, media: 1, scrim: 3, quizDim: 4, card: 5, captions: 6, headline: 7, quizBox: 8, quizOk: 9, quizText: 10, quizTextOk: 11, chrome: 12, chromeText: 13, voice: 15, sfx: 16 };
 
 const round = (n) => Math.round(n * 100) / 100;
+const round6 = (n) => Math.round(n * 1e6) / 1e6;
 const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean);
 
 /** Scale that makes a w x h source cover the 1080x1920 frame (the player contain-fits by default). */
@@ -73,6 +78,14 @@ export function planTimeline(scenes, voice = null) {
     return { segments, duration: round(t), captions, voiceClips: [] };
   }
 
+  // Narration speed: the audio plays `speed` times faster, so every time measured in the recording
+  // (scene starts, cuts, word timings, its length) is divided by it; only where a clip starts in
+  // the source file (mediaStart) stays in recording seconds.
+  const speed = voice.speed > 1 ? voice.speed : 1;
+  if (speed !== 1) {
+    const q = (n) => n / speed;
+    voice = { ...voice, duration: q(voice.duration), parts: voice.parts.map((p) => ({ ...p, start: q(p.start), end: q(p.end), cutBefore: q(p.cutBefore) })), words: (voice.words || []).map((w) => ({ ...w, start: q(w.start), end: q(w.end) })) };
+  }
   const parts = voice.parts;
   const partOf = (id) => parts.find((p) => p.id === id);
   // Audio time -> timeline time: every cut at (or within rounding of) a pause pushes later audio back.
@@ -96,9 +109,12 @@ export function planTimeline(scenes, voice = null) {
     }
     // A spoken scene whose narration was dropped (character limit) is left out of the video.
   });
+  // Every scene gets at least 0.8 s; a scene that would start sooner waits, so scenes never overlap
+  // (overlapping clips are pushed up a track by the editor: dims over cards, footage over the scrim).
+  starts.forEach((s, i) => { if (i > 0 && s.start < starts[i - 1].start + 0.8) s.start = round(starts[i - 1].start + 0.8); });
   const segments = starts.map(({ scene, start }, i) => {
     const next = i + 1 < starts.length ? starts[i + 1].start : Math.max(end, start + (scene.minDur || 3));
-    return { ...scene, start, duration: round(Math.max(0.8, next - start)) };
+    return { ...scene, start, duration: round(next - start) };
   });
 
   for (const scene of scenes) {
@@ -113,7 +129,7 @@ export function planTimeline(scenes, voice = null) {
   const voiceClips = [];
   for (let k = 0; k + 1 < cuts.length; k++) {
     if (cuts[k + 1] - cuts[k] < 0.05) continue;
-    voiceClips.push({ clipId: `voice${voiceClips.length}`, start: map(cuts[k]), mediaStart: round(cuts[k]), duration: round(cuts[k + 1] - cuts[k]) });
+    voiceClips.push({ clipId: `voice${voiceClips.length}`, start: map(cuts[k]), mediaStart: round(cuts[k] * speed), duration: round(cuts[k + 1] - cuts[k]), speed });
   }
   const duration = round(Math.max(end, segments.at(-1)?.start + segments.at(-1)?.duration || 0));
   return { segments, duration, captions, voiceClips };
@@ -132,10 +148,12 @@ function spanFor(text, term, color) {
   if (i < 0) return undefined;
   return [{ from: i, to: i + Math.max(1, words(term).length) - 1, color }];
 }
+// Words never worth colouring in a caption ("Step 1: draw the forces" must not light up "the").
+const EMPHASIS_SKIP = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'its', 'you', 'your', 'how', 'what', 'why', 'who', 'into', 'onto', 'over', 'step', 'not', 'but', 'than', 'then']);
 function emphasisFor(spoken, keyTerm, color) {
   const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const said = new Set(words(spoken).map(norm));
-  const picked = words(keyTerm || '').filter((w) => w.length > 2 && said.has(norm(w))).slice(0, 2);
+  const picked = words(keyTerm || '').filter((w) => w.length > 2 && !EMPHASIS_SKIP.has(norm(w)) && said.has(norm(w))).slice(0, 2);
   return picked.length ? { emphasis: { words: picked, style: { color } } } : {};
 }
 const SHADOW = { shadow: true, shadowColor: '#000000', shadowBlur: 18, shadowDistance: 0 };
@@ -148,19 +166,49 @@ function styled(skinText, over = {}) {
 
 // ---- Clip helpers ------------------------------------------------------------------------------
 
-function mediaClip(id, m, start, duration, track, { opacity = 1, zoom = 1 } = {}) {
+/**
+ * A duration that ends where the next scene starts. The editor compares start + duration with the
+ * next clip's start in floating point, so 22.99 + 2.01 can count as overlapping 25 and push the next
+ * clip up a track: end a microsecond early (no frame ever lands in that gap).
+ */
+const butt = (start, d) => round6(round(start + d) - round(start) - 1e-6);
+
+function mediaClip(id, m, start, duration, track, { opacity = 1, zoom = 1, punch = false } = {}) {
   const isImage = m.type === 'image';
   const scale = coverScale(m.width, m.height);
   const loop = !isImage && m.mediaDuration && m.mediaDuration < duration;
   return [
     {
-      op: 'addClip', clipId: id, type: isImage ? 'image' : 'video', src: m.src, start: round(start), duration: round(duration), trackIndex: track,
+      op: 'addClip', clipId: id, type: isImage ? 'image' : 'video', src: m.src, start: round(start), duration: round6(duration), trackIndex: track,
       ...(isImage ? {} : { mediaStart: 0, mediaDuration: m.mediaDuration }),
       patch: { scale, volume: 0, muted: true, opacity, ...(loop ? { loop: true } : {}) },
     },
-    { op: 'addKeyframe', clipId: id, prop: 'scale', time: 0, value: scale, easing: 'linear' },
-    { op: 'addKeyframe', clipId: id, prop: 'scale', time: round(duration), value: round(scale * (isImage ? 1.12 : 1.06) * zoom), easing: 'linear' },
+    ...(punch ? punchIns(id, scale, duration, isImage) : [
+      { op: 'addKeyframe', clipId: id, prop: 'scale', time: 0, value: scale, easing: 'linear' },
+      { op: 'addKeyframe', clipId: id, prop: 'scale', time: round(duration), value: round(scale * (isImage ? 1.12 : 1.06) * zoom), easing: 'linear' },
+    ]),
   ];
+}
+
+/**
+ * Punch-in cuts: a shot held longer than a few seconds goes dead, so the frame jumps in or out
+ * every PUNCH_EVERY seconds (a slow push in between), the way an editor cuts a talking head.
+ * One clip, scale keyframes only: nothing new on the track, nothing extra to decode.
+ */
+export const PUNCH_EVERY = 2.4;
+const PUNCH_LEVELS = [1, 1.2, 1.07, 1.28];
+function punchIns(id, scale, duration, isImage) {
+  const n = Math.max(1, Math.round(duration / PUNCH_EVERY));
+  const step = duration / n;
+  const drift = isImage ? 1.07 : 1.04;
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const from = scale * PUNCH_LEVELS[k % PUNCH_LEVELS.length];
+    const t0 = k * step, t1 = (k + 1) * step - (k + 1 < n ? 0.04 : 0);
+    out.push({ op: 'addKeyframe', clipId: id, prop: 'scale', time: round(t0), value: round(from), easing: 'linear' });
+    out.push({ op: 'addKeyframe', clipId: id, prop: 'scale', time: round(t1), value: round(from * drift), easing: 'linear' });
+  }
+  return out;
 }
 
 const sfxClip = (id, s, at, volume, extra = {}) => (s?.src ? [{
@@ -169,8 +217,10 @@ const sfxClip = (id, s, at, volume, extra = {}) => (s?.src ? [{
   trackIndex: T.sfx, patch: { volume, ...(extra.loop ? { loop: true } : {}) },
 }] : []);
 
+// A dim ends a hair before the next scene starts: the editor treats touching clips on one track as
+// a clash and moves the second one up a track (where a scene's dim would cover its own card).
 const dim = (id, start, duration, track, fill, opacity) => ({
-  op: 'addShapeClip', clipId: id, kind: 'rectangle', start: round(start), duration: round(duration), trackIndex: track,
+  op: 'addShapeClip', clipId: id, kind: 'rectangle', start: round(start), duration: round(Math.max(0.05, duration - 0.02)), trackIndex: track,
   style: { fill, fillOpacity: opacity, width: W * 1.3, height: H * 1.3 },
 });
 
@@ -189,24 +239,37 @@ export function composeLesson(lesson, media = {}) {
   const sfx = media.sfx || {};
   const cmds = [];
   const accent = look.accent;
-  const card = (id, start, d) => ({ id, start, duration: d, track: T.card, accent, theme });
+  // Cards share one track back to back, so each ends where the next scene begins (see butt).
+  const card = (id, start, d) => ({ id, start, duration: butt(start, d), track: T.card, accent, theme });
   let n = 0;
   const uid = (p) => `${p}${n++}`;
 
-  // The project name is set at creation ("StudyTok · <title>") so generated projects are easy to find.
-  cmds.push({ op: 'setProjectSettings', aspectRatio: '9:16', background: look.bg });
+  // The project name is set at creation ("StudyGraph · <title>") so generated projects are easy to find.
+  cmds.push({ op: 'setProjectSettings', aspectRatio: '9:16', fps: config.generation.fps, background: look.bg });
 
   // ---- Ambient footage under everything, graded by the format and darkened by the scrim.
+  // Playback performance: the live player decodes every video layer, so the ambient clip is cut
+  // out wherever a full-bleed clip covers it (one decoding video at a time, not two), and the
+  // colour grade is applied to the ambient layer only.
   if (media.ambient) {
-    cmds.push(...mediaClip('ambient', media.ambient, 0, duration, T.ambient));
-    if (skin.filter) cmds.push({ op: 'applyFilterPreset', clipId: 'ambient', preset: skin.filter });
+    const covered = segments.filter((s) => (s.kind === 'beat' && !isTeachingVisual(s.beat?.visual?.kind) && media.beatMedia?.[s.index]) || (s.kind === 'item' && media.itemMedia?.[s.index]))
+      .map((s) => [s.start, s.start + s.duration]).sort((a, b) => a[0] - b[0]);
+    const gaps = [];
+    let t = 0;
+    for (const [a, b] of covered) { if (a - t > 0.6) gaps.push([t, a]); t = Math.max(t, b); }
+    if (duration - t > 0.6) gaps.push([t, duration]);
+    gaps.forEach(([a, b], k) => {
+      cmds.push(...mediaClip(k === 0 ? 'ambient' : `ambient${k}`, media.ambient, a, b - a, T.ambient, { punch: b - a > 6 }));
+      if (skin.filter) cmds.push({ op: 'applyFilterPreset', clipId: k === 0 ? 'ambient' : `ambient${k}`, preset: skin.filter });
+    });
   }
-  cmds.push(dim('scrim', 0, duration, T.scrim, '#000000', media.ambient ? skin.scrim ?? 0.62 : 0.2));
+  cmds.push(dim('scrim', 0, duration, T.scrim, '#000000', media.ambient ? Math.max(0.42, (skin.scrim ?? 0.62) - 0.1) : 0.2));
   // Tracks are created in the order they are first used and composite in that order, so pin the
   // media and card tracks now, before any captions (track 6) exist, with invisible placeholders.
   const layerCount = Math.max(0, ...segments.map(s => (s.beat || s.item)?.visual?.layers?.length || 0));
   const layers = Array.from({ length: layerCount }, (_, i) => [`pinLayer${i}`, MOTION_TRACK + i]);
   for (const [id, track] of [['pinMedia', T.media], ['pinCard', T.card], ...layers, ['pinDim', T.quizDim]]) {
+    if (id === 'pinDim' && lesson.format === 'prediction') continue; // The opening question creates this track at zero.
     cmds.push({ op: 'addShapeClip', clipId: id, kind: 'rectangle', start: 0, duration: 0.1, trackIndex: track, style: { fill: '#000000', fillOpacity: 0, width: 4, height: 4 }, patch: { y: 1000 } });
   }
   if (skin.letterbox) {
@@ -261,9 +324,10 @@ export function composeLesson(lesson, media = {}) {
       const teaching = isTeachingVisual(v.kind) ? teachingVisual(v, { ...card(`vis${i}`, start + 0.15, d - 0.15) }) : [];
       const fullBleed = !teaching.length && m;
       if (fullBleed) {
-        cmds.push(...mediaClip(`media${i}`, m, start, d + 0.4, T.media));
+        // Back to back, not overlapping: a transition runs OUT of a clip into the next one on the same
+        // track, and an overlapping clip is pushed up a track, over the scrim and the cards.
+        cmds.push(...mediaClip(`media${i}`, m, start, butt(start, d), T.media, { punch: true }));
         cmds.push({ op: 'setTransition', clipId: `media${i}`, type: skin.transition || 'dissolve', duration: 0.4 });
-        if (skin.filter) cmds.push({ op: 'applyFilterPreset', clipId: `media${i}`, preset: skin.filter });
       }
       cmds.push(...teaching);
       // Story chapters and why/myth kickers sit above the key term, under the chip (chip bottom ≈ -694, card top ≈ -490).
@@ -284,7 +348,8 @@ export function composeLesson(lesson, media = {}) {
       }
       // Captions were placed before we knew whether this beat has a card; fix the y now.
       const cap = cmds.findLast((c) => c.op === 'addCaptions');
-      if (cap && captions[seg.id]?.length) cap.y = teaching.length ? skin.captions.y : Math.min(skin.captions.y, 240);
+      // Under a teaching card the captions sit clear of its bottom edge (the card ends at CARD.y + CARD.h / 2).
+      if (cap && captions[seg.id]?.length) cap.y = teaching.length ? Math.max(skin.captions.y, CAPTIONS_UNDER_CARD) : Math.min(skin.captions.y, 240);
     }
 
     if (kind === 'stamp') {
@@ -300,23 +365,46 @@ export function composeLesson(lesson, media = {}) {
       }
       const m = media.itemMedia?.[i];
       if (m) {
-        cmds.push(...mediaClip(`item${i}`, m, start, d + 0.3, T.media, { zoom: 1.04 }));
+        cmds.push(...mediaClip(`item${i}`, m, start, butt(start, d), T.media, { zoom: 1.04, punch: true }));
         cmds.push({ op: 'setTransition', clipId: `item${i}`, type: skin.transition || 'whip-pan', duration: 0.35 });
-        if (skin.filter) cmds.push({ op: 'applyFilterPreset', clipId: `item${i}`, preset: skin.filter });
       }
-      cmds.push(...numberCard(card(`num${i}`, start, d), { index: i, total: seg.total, title: seg.item.title }));
+      cmds.push(...numberCard(card(`num${i}`, start, d), { index: seg.number != null ? seg.number - 1 : i, total: seg.total, title: seg.item.title }));
       cmds.push(...sfxClip(uid('pop'), sfx.pop, start + 0.05, 0.5));
+    }
+
+    if (kind === 'sheet') {
+      cmds.push(dim(uid('sheetDim'), start, d, T.quizDim, look.bg, 0.5));
+      cmds.push(...sheetCard(card(`sheet${seg.index}`, start, d), { items: seg.items, upTo: seg.index, title: seg.title }));
+      cmds.push(...sfxClip(uid('pop'), sfx.pop, start + 0.1, 0.4));
+    }
+
+    if (kind === 'tier') {
+      cmds.push(dim(uid('tierDim'), start, d, T.quizDim, look.bg, 0.5));
+      cmds.push(...tierCard(card(`tier${seg.index}`, start, d), { items: seg.items, latest: seg.item }));
+      cmds.push(...sfxClip(uid('pop'), sfx.pop, start + 0.1, 0.5));
+    }
+
+    if (kind === 'stepsAll' || kind === 'stepsWrong') {
+      cmds.push(dim(uid('stepDim'), start, d, T.quizDim, look.bg, 0.5));
+      cmds.push(...answerSteps(card(`${kind}${seg.id}`, start, d), { steps: seg.steps, exam: seg.exam, mode: kind === 'stepsAll' ? 'all' : 'wrong', wrong: seg.wrong ?? -1 }));
+      if (kind === 'stepsAll') {
+        // Invisible markers for tap-to-answer: options from `opt0`, reveal at `optOk`.
+        cmds.push({ op: 'addShapeClip', clipId: 'opt0', kind: 'rectangle', start: round(start + 0.4), duration: round(d - 0.4), trackIndex: T.quizBox, style: { fill: '#000000', fillOpacity: 0, width: 10, height: 10 }, patch: { y: 900 } });
+        cmds.push({ op: 'addShapeClip', clipId: 'optOk', kind: 'rectangle', start: round(start + d), duration: 1, trackIndex: T.quizBox, style: { fill: '#000000', fillOpacity: 0, width: 10, height: 10 }, patch: { y: 900 } });
+        const pause = seg.pauseAfter || 4;
+        cmds.push(...sfxClip('tick', sfx.tick, start + d - pause + 0.2, 0.3, { duration: pause - 0.3, loop: true }));
+      } else cmds.push(...sfxClip('ding', sfx.ding, start, 0.55));
     }
 
     if (kind === 'recap') {
       cmds.push(dim(uid('recapDim'), start, d, T.quizDim, look.bg, 0.55));
-      cmds.push(...recapCard(card('recap', start, d), { items: seg.items }));
+      cmds.push(...recapCard(card('recap', start, d), { items: seg.items, title: seg.title || 'Recap' }));
       seg.items.forEach((_, k) => cmds.push(...sfxClip(uid('tickItem'), sfx.pop, start + 0.35 + (d * 0.75 * k) / seg.items.length, 0.3)));
     }
 
     if (kind === 'question') {
       cmds.push(dim('qDim', start, d, T.quizDim, look.bg, 0.5));
-      cmds.push(...questionCard(card('exam', start, d), { exam: seg.exam }));
+      cmds.push(...questionCard(card('exam', start, d), { exam: seg.exam, label: seg.label || 'Exam question' }));
       // Invisible markers the app reads for tap-to-answer timing: options from `opt0`, reveal at `optOk`.
       const stepsStart = segments.find((s) => s.kind === 'steps')?.start ?? start + d;
       cmds.push({ op: 'addShapeClip', clipId: 'opt0', kind: 'rectangle', start: round(start + 0.4), duration: round(stepsStart - start - 0.4), trackIndex: T.quizBox, style: { fill: '#000000', fillOpacity: 0, width: 10, height: 10 }, patch: { y: 900 } });
@@ -345,7 +433,7 @@ export function composeLesson(lesson, media = {}) {
 
     if (kind === 'chat') {
       if (seg.index === 0) cmds.push(dim('chatDim', start, round(segments.filter((s) => s.kind === 'chat').reduce((n, s) => n + s.duration, 0)), T.quizDim, look.bg, 0.5));
-      cmds.push(...chatThread(card(`msg${seg.index}`, start, d + 0.05), { contact: seg.contact, messages: seg.messages }));
+      cmds.push(...chatThread(card(`msg${seg.index}`, start, d), { contact: seg.contact, messages: seg.messages }));
       cmds.push(...sfxClip(uid('pop'), sfx.pop, start + 0.1, 0.4));
     }
 
@@ -380,7 +468,12 @@ export function composeLesson(lesson, media = {}) {
       cmds.push(...sfxClip('tick', sfx.tick, quizEnd - pause + 0.2, 0.3, { duration: pause - 0.3, loop: true }));
     }
 
-    if (kind === 'reveal' && lesson.quiz) {
+    if (kind === 'reveal' && seg.exam) {
+      // Guess-first: the answer lands on the question card.
+      cmds.push(dim(uid('revealDim'), start, d, T.quizDim, look.bg, 0.5));
+      cmds.push(...questionCard(card('examOk', start, d), { exam: seg.exam, revealed: true, label: 'The answer' }));
+      cmds.push(...sfxClip('ding', sfx.ding, start, 0.55));
+    } else if (kind === 'reveal' && lesson.quiz) {
       cmds.push(...sfxClip('ding', sfx.ding, start, 0.55));
       const prediction = lesson.format === 'prediction';
       if (prediction) {
@@ -391,7 +484,7 @@ export function composeLesson(lesson, media = {}) {
       }
       if (lesson.quiz.explanation) {
         cmds.push({ op: 'addTextClip', clipId: 'explain', text: lesson.quiz.explanation, start: round(start + 0.2), duration: round(d - 0.2), trackIndex: T.quizText,
-          style: { fontSize: 76, fontWeight: 600, color: '#ffffff', maxWidth: 0.84, lineHeight: 1.2, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: prediction ? 180 : 520 } });
+          style: { fontSize: 76, fontWeight: 600, color: '#ffffff', maxWidth: 0.84, lineHeight: 1.2, animIn: 'fade-in', animInDuration: 0.3 }, patch: { y: prediction ? 180 : 600 } });
       }
     }
 
@@ -407,10 +500,10 @@ export function composeLesson(lesson, media = {}) {
   // ---- Narration, then music ducked under it.
   for (const c of voiceClips) {
     cmds.push({ op: 'addClip', clipId: c.clipId, type: 'audio', src: voice.src, start: round(c.start), duration: round(c.duration),
-      mediaStart: round(c.mediaStart), mediaDuration: voice.duration, trackIndex: T.voice, patch: { volume: 1 } });
+      mediaStart: round(c.mediaStart), mediaDuration: voice.duration, trackIndex: T.voice, patch: { volume: 1, ...(c.speed > 1 ? { speed: c.speed } : {}) } });
   }
   if (media.music?.src) {
-    cmds.push({ op: 'musicBed', clipId: 'music', src: media.music.src, volume: voice ? 0.18 : 0.3, fadeIn: 0.8, fadeOut: 1.5,
+    cmds.push({ op: 'musicBed', clipId: 'music', src: media.music.src, volume: voice ? 0.24 : 0.3, fadeIn: 0.8, fadeOut: 1.5,
       duck: Boolean(voice), ...(voice ? { voiceClipIds: voiceClips.map((c) => c.clipId) } : {}), loop: true, start: 0, end: duration });
   }
 
@@ -419,7 +512,7 @@ export function composeLesson(lesson, media = {}) {
 
   // When the viewer can answer: options appear at `from`, the video is held at `hold` (the end
   // of the question) until they answer, and the answer shows at `reveal`.
-  const holdSeg = segments.find((s) => s.kind === 'quiz' || s.kind === 'question');
+  const holdSeg = segments.find((s) => s.kind === 'quiz' || s.kind === 'question' || s.kind === 'stepsAll');
   const quiz = holdSeg ? {
     ...(lesson.format === 'prediction' ? { prediction: true } : {}),
     from: round(holdSeg.start + 0.4),

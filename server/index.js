@@ -26,13 +26,15 @@ async function serveStatic(req, res, url) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  if (url.pathname.startsWith('/api/')) return handleApi(req, res);
+  // Lesson pages, their share images and the sitemap are API routes too; on Vercel the rewrites
+  // in vercel.json do this.
+  if (url.pathname.startsWith('/api/') || /^\/v\/[0-9a-f-]{36}$/.test(url.pathname) || /^\/og\/[vc]\//.test(url.pathname) || /^\/a\/[0-9a-f]{32}$/.test(url.pathname) || /^\/@[a-z0-9._-]{3,40}$/.test(url.pathname) || url.pathname === '/sitemap.xml') return handleApi(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
   return serveStatic(req, res, url);
 });
 
 server.listen(config.port, config.host, () => {
-  console.log(`StudyTok on http://${config.host}:${config.port}`);
+  console.log(`StudyGraph on http://${config.host}:${config.port}`);
   console.log(`  storage: ${usingRedis ? 'Upstash Redis' : `local file (${join(config.dataDir, 'kv.json')})`}`);
   console.log(`  lessons: ${config.anthropic.enabled ? `Claude (${config.anthropic.model})` : 'offline bank (set ANTHROPIC_API_KEY for unlimited lessons)'}`);
   if (!config.vidmoat.apiKey) console.warn('  VIDMOAT_API_KEY is not set: video generation will fail. Copy .env.example to .env.');

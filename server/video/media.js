@@ -2,6 +2,7 @@
 // the account (so clip srcs are Vidmoat-hosted, browser-accessible URLs the embed player can load)
 // and caches every import by source URL so the same stock file is never imported twice.
 
+import { config } from '../core/config.js';
 import { searchStock, importMedia } from '../core/vidmoat.js';
 import { getMedia, setMedia } from '../core/db.js';
 import { kv } from '../core/kv.js';
@@ -18,18 +19,27 @@ async function search(query, type) {
 }
 
 // Pixabay serves the same video at several sizes under one id: _tiny (640), _small (960),
-// _medium (1280) and _large (1920). The stock search returns _medium or _tiny; the 1080p file
-// is one URL away. Pexels and Commons URLs carry no such variants.
-export function pixabayLarge(url) {
-  return /cdn\.pixabay\.com\/video\/.*_(tiny|small|medium)\.mp4$/.test(url) ? url.replace(/_(tiny|small|medium)\.mp4$/, '_large.mp4') : null;
+// _medium (1280) and _large (1920). The stock search returns _medium or _tiny; a sharper file is
+// one URL away. Which one we take is capped by config.generation.footageMax: the live player
+// decodes every video layer in the viewer's browser, and 1080p footage is what makes playback
+// stutter on phones. Pexels and Commons URLs carry no such variants.
+const VARIANTS = [['tiny', 640], ['small', 960], ['medium', 1280], ['large', 1920]];
+export function pixabayVariant(url, max = config.generation.footageMax) {
+  const m = /cdn\.pixabay\.com\/video\/.*_(tiny|small|medium|large)\.mp4$/.exec(url || '');
+  if (!m) return null;
+  const want = [...VARIANTS].reverse().find(([, px]) => px <= Math.max(640, max)) || VARIANTS[0];
+  return want[0] === m[1] ? null : { url: url.replace(/_(tiny|small|medium|large)\.mp4$/, `_${want[0]}.mp4`), long: want[1] };
 }
+/** @deprecated use pixabayVariant */
+export const pixabayLarge = (url) => pixabayVariant(url, 1920)?.url || null;
 /** How much a w x h source is enlarged to cover 1080x1920 (1 = native, 2.67 = landscape 720p). */
 export const upscaleFactor = (w, h) => (w && h ? Math.max(1080 / w, 1920 / h) : 2.5);
 
-/** Dimensions a candidate will have once imported (after the Pixabay upgrade). */
+/** Dimensions a candidate will have once imported (after the Pixabay variant swap). */
 export function effectiveDims(r) {
-  if (r.width && r.height && pixabayLarge(r.downloadUrl || '')) {
-    const f = 1920 / Math.max(r.width, r.height);
+  const v = r.width && r.height ? pixabayVariant(r.downloadUrl || '') : null;
+  if (v) {
+    const f = v.long / Math.max(r.width, r.height);
     return { width: Math.round(r.width * f), height: Math.round(r.height * f) };
   }
   return { width: r.width || 0, height: r.height || 0 };
@@ -40,9 +50,9 @@ async function importOnce(result) {
   if (hit) return hit;
   let media = null;
   let dims = { width: result.width ?? null, height: result.height ?? null };
-  const large = pixabayLarge(result.downloadUrl);
-  if (large) {
-    try { media = await importMedia(large); dims = effectiveDims(result); } catch { media = null; }
+  const variant = pixabayVariant(result.downloadUrl);
+  if (variant) {
+    try { media = await importMedia(variant.url); dims = effectiveDims(result); } catch { media = null; }
   }
   if (!media) media = await importMedia(result.downloadUrl);
   const entry = {
@@ -74,10 +84,12 @@ export function rank(results, avoid, query = '', { preferCommons = false, maxSca
       const text = `${r.sourceUrl || ''} ${r.name || ''} ${(r.tags || []).join(' ')}`.toLowerCase();
       const hits = terms.filter((t) => text.includes(t.replace(/s$/, ''))).length;
       const commons = preferCommons && r.provider === 'commons' ? 2.5 : 0;
+      // Clip art, logos and text graphics are never what a lesson wants behind a beat.
+      const junk = /\b(logo|icon|vector|clipart|clip art|cartoon|illustration|infographic|typography|lettering)\b/.test(text) ? 2 : 0;
       const { width, height } = effectiveDims(r);
       const scale = upscaleFactor(width, height);
       const sharp = Math.max(0, Math.min(1.8, 2.8 - scale));
-      const score = hits * 2 + commons + sharp + (r.duration && r.duration <= 20 ? 0.3 : 0) + Math.random() * 0.8;
+      const score = hits * 2 + commons + sharp - junk + (r.duration && r.duration <= 20 ? 0.3 : 0) + Math.random() * 0.8;
       return { r, score, scale };
     })
     .filter((x) => x.scale <= maxScale)
@@ -120,8 +132,19 @@ export async function resolveBroll(queries, fallbackQuery) {
  * Wikimedia Commons (CC0 / public domain).
  * @returns {Promise<{ ambient: object|null, beatMedia: (object|null)[] }>}
  */
-export async function resolveLessonMedia(lesson, fallbackQuery) {
+/** A pack asset ("asset:<file>" in a visual query) as a media entry, imported once like stock. */
+async function packAsset(assets, query) {
+  const name = /^asset:(.+)$/.exec(query || '')?.[1];
+  const a = name && (assets || []).find((x) => x.file === name && x.kind !== 'audio');
+  if (!a) return null;
+  try {
+    return await importOnce({ downloadUrl: a.url, width: a.width, height: a.height, duration: a.duration, thumbnailUrl: a.kind === 'image' ? a.url : null, photographer: a.credit, sourceUrl: a.url, provider: 'pack' });
+  } catch (err) { console.warn(`[media] pack asset ${name} failed: ${err.message}`); return null; }
+}
+
+export async function resolveLessonMedia(lesson, fallbackQuery, { assets = [] } = {}) {
   const used = new Set();
+  const fromPack = async (attempts, query) => (await packAsset(assets, query)) || resolveOne(attempts, used);
   const SHARP = { maxScale: 2 }; // portrait 720p, landscape 1080p or better
   function mediaAttempts(v) {
     if (!v) return null;
@@ -137,8 +160,8 @@ export async function resolveLessonMedia(lesson, fallbackQuery) {
     ? { kind: 'footage', query: it.visual } : it.visual));
   const [ambient, ...rest] = await Promise.all([
     lesson.ambient === 'none' ? null : resolveOne([[lesson.ambient, 'video', SHARP], [lesson.ambient, 'image'], [fallbackQuery, 'video', SHARP], [fallbackQuery, 'image'], [lesson.ambient, 'video']], used),
-    ...beatJobs.map((attempts) => (attempts ? resolveOne([...attempts, [fallbackQuery, 'video']], used) : null)),
-    ...itemJobs.map((attempts) => attempts ? resolveOne([...attempts, [fallbackQuery, 'video']], used) : null),
+    ...beatJobs.map((attempts, i) => (attempts ? fromPack([...attempts.filter(([q]) => !/^asset:/.test(q || '')), [fallbackQuery, 'video']], lesson.beats[i].visual?.query) : null)),
+    ...itemJobs.map((attempts, i) => attempts ? fromPack([...attempts.filter(([q]) => !/^asset:/.test(q || '')), [fallbackQuery, 'video']], lesson.items[i].visual?.query || lesson.items[i].visual) : null),
   ]);
   return { ambient, beatMedia: rest.slice(0, beatJobs.length), itemMedia: rest.slice(beatJobs.length) };
 }

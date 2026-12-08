@@ -1,6 +1,6 @@
-# Contributing to StudyTok
+# Contributing to StudyGraph
 
-Thanks for helping. StudyTok is a small, dependency-light Node app (no framework, no bundler,
+Thanks for helping. StudyGraph is a small, dependency-light Node app (no framework, no bundler,
 no build step), so most contributions are a single pull request against `main`. This guide
 covers how the code is laid out, how to run and test it, and what a good PR looks like.
 
@@ -33,7 +33,7 @@ server/
 public/              the PWA: index.html, app.js (one module), telemetry.js, player.js (embed protocol), styles.css, sw.js, icons
 scripts/             preview.mjs (build a lesson into a real project and grab frames), warm.mjs (pre-generate a library)
 test/                node:test suites: core (schema, composer, visuals, narration), recommend (ranking stage 1), events (ingestion + ranking stage 2), feed, auth
-docs/                ARCHITECTURE, FORMATS, EVENTS, ALGORITHM
+docs/                ARCHITECTURE, FORMATS, EVENTS, ALGORITHM, BILLING
 ```
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: it walks one request from "swipe" to
@@ -53,11 +53,16 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: it walks one request fr
 * **Never spend a user's money by accident.** Anything that calls Vidmoat or Claude must be
   behind an explicit action (a feed request, a cron, a script) and must degrade when it fails
   (a lesson from the offline bank, a silent video, a cached clip).
-* **Privacy.** Events carry a StudyTok user id and coarse device context only (see
+* **Privacy.** Events carry a StudyGraph user id and coarse device context only (see
   [docs/EVENTS.md](docs/EVENTS.md)). Do not add anything that identifies a person or leaves
   the server.
 
 ## Common contributions
+
+**Share material as a pack (no code).** Add `content/<slug>/pack.md` following
+[content/README.md](content/README.md): a book's ideas, course notes, what your project does.
+`npm run content:check` tells you what to fix; a maintainer reviews the text and any assets
+before merging. Your name, link and call to action are shown with every lesson made from it.
 
 ### Add a video format
 

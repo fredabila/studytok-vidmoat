@@ -19,9 +19,15 @@ export class VidmoatPlayer {
     this.loaded = false;
     this.revision = 0;
     this.pending = null; // document waiting for 'ready'
+    this.doc = null;     // the document last sent, for retries
+    this.retries = 0;
     this.wantPlay = false;
     this.time = 0;
     this.playing = false;
+    // Playback speed of the document last sent (retime.js): the frame runs on its own, shorter
+    // timeline; every time in and out of this wrapper is in lesson seconds.
+    this.rate = 1;
+    this.sentRate = 1;
 
     const iframe = document.createElement('iframe');
     iframe.src = `${origin}/embed/player?parentOrigin=${encodeURIComponent(location.origin)}`;
@@ -47,11 +53,24 @@ export class VidmoatPlayer {
         this.handlers.onLoaded?.();
         if (this.wantPlay) this.play();
       } else if (m.type === 'state' && Number.isFinite(m.time)) {
-        this.time = m.time;
+        const r = this.sentRate || 1;
+        this.time = m.time * r;
         this.playing = !!m.playing;
-        this.handlers.onState?.({ time: m.time, playing: !!m.playing });
+        // audioTime: the player's audio clock (vidmoat.player.v1 since Nov 2026); null when no audio is running.
+        this.handlers.onState?.({ time: this.time, playing: !!m.playing, audioTime: Number.isFinite(m.audioTime) ? m.audioTime * r : null });
       } else if (m.type === 'error') {
-        this.handlers.onError?.(String(m.message || 'The player could not load this video.'));
+        const message = String(m.message || 'The player could not load this video.');
+        // "The media is taking too long to load": the player waited 15 s for every clip at the
+        // current time to have a decoded frame. Phones (iOS especially) can take longer than that
+        // while other media is downloading, and the fetched media stays in the frame, so re-sending
+        // the document is usually enough. Two tries before giving up.
+        if (/taking too long/i.test(message) && this.doc && this.retries < 2) {
+          this.retries++;
+          this.handlers.onRetry?.(this.retries);
+          setTimeout(() => this.load(this.doc, this.time || 0), 800);
+          return;
+        }
+        this.handlers.onError?.(message);
       }
     };
     window.addEventListener('message', this.onMessage);
@@ -71,12 +90,14 @@ export class VidmoatPlayer {
   }
 
   load(doc, time = 0) {
+    this.doc = doc;
     if (!this.ready) { this.pending = { doc, time }; return; }
     this.pending = null;
     this.loaded = false;
     clearTimeout(this.timeout);
     this.timeout = setTimeout(() => this.handlers.onError?.('The video took too long to load.'), 25000);
-    this.post({ type: 'document', document: doc, revision: ++this.revision, time });
+    this.sentRate = this.rate || 1;
+    this.post({ type: 'document', document: doc, revision: ++this.revision, time: time / this.sentRate });
   }
 
   play() {
@@ -90,7 +111,7 @@ export class VidmoatPlayer {
   }
 
   seek(time) {
-    if (this.loaded) this.post({ type: 'seek', time });
+    if (this.loaded) this.post({ type: 'seek', time: time / (this.sentRate || 1) });
   }
 
   destroy() {
