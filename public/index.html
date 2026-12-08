@@ -40,117 +40,40 @@
 </head>
 <body>
   <!-- ================================================================ Landing -->
-  <section id="landing" class="landing lp" hidden aria-label="Welcome to StudyGraph">
-    <div class="lp-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
-    <header class="lp-nav">
-      <span class="ld-brand"><span class="ld-logo" aria-hidden="true"></span>StudyGraph</span>
-      <nav class="lp-links" aria-label="Sections"><a href="#lp-features">Features</a><a href="#lp-how">How it works</a></nav>
-      <a class="ld-signin lp-signin" href="/api/auth/vidmoat/start">Sign in</a>
+  <section id="landing" class="landing welcome" hidden aria-label="Welcome to StudyGraph">
+    <header class="welcome-nav">
+      <span class="ld-brand"><img src="/icon.svg" alt="" width="32" height="32">StudyGraph</span>
+      <a class="ld-signin" href="/api/auth/vidmoat/start">Sign in</a>
     </header>
-
-    <main class="lp-main">
-      <section class="lp-hero">
-        <div class="lp-copy">
-          <p class="lp-eyebrow"><span class="lp-dot" aria-hidden="true"></span>Short lessons made for your course</p>
-          <h1>Your syllabus, as a feed you <mark>can’t stop scrolling.</mark></h1>
-          <p class="lp-lead">Narrated lessons written for your course, level and exam. A new kind of video every swipe, with a quick check so it sticks.</p>
-          <div class="lp-actions">
-            <a class="btn primary ld-go lp-cta" href="/api/auth/vidmoat/start"><img class="vm-logo" src="https://www.vidmoat.com/logo-512.png" alt="" width="22" height="22">Continue with Vidmoat<span class="lp-shine" aria-hidden="true"></span></a>
+    <main class="welcome-main">
+      <section class="welcome-hero">
+        <div class="welcome-copy">
+          <h1>Your syllabus,<br><em>in motion.</em></h1>
+          <p>Watch a short lesson, make a prediction, and see why it works. Your answers help shape what you study next.</p>
+          <div class="welcome-actions">
+            <a class="btn primary ld-go" href="/api/auth/vidmoat/start">Start with Vidmoat <span aria-hidden="true">→</span></a>
             <button type="button" class="btn ghost" id="ld-install" hidden>Install the app</button>
           </div>
-          <ul class="lp-trust" aria-label="Good to know">
-            <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Free to start</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>15 lessons on us</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>No app store needed</li>
-          </ul>
           <p id="ld-invited" class="ld-invited" hidden></p>
         </div>
-
-        <div class="lp-stage" aria-hidden="true">
-          <div class="lp-phone">
-            <div class="lp-screen">
-              <div class="lp-track" id="lp-track"></div>
-              <div class="lp-rail"><span class="lp-like"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.5 9 9 0 0 1-4-.9L3 20l1.1-4A8 8 0 0 1 3 11.5 8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5Z"/></svg></span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg></span></div>
-              <div class="lp-bar"><i></i></div>
-            </div>
+        <a class="welcome-lesson" href="/v/f76f1ddd-969e-4d91-a7eb-b90a376939c5">
+          <img class="welcome-photo" src="/train-cover.webp" alt="" width="1100" height="650" loading="lazy">
+          <div class="welcome-caption">
+            <span class="welcome-subject">Physics · 26 seconds</span>
+            <h2>Toss a coin on a moving train. Where does it land?</h2>
+            <span class="welcome-play"><span aria-hidden="true">▶</span> Try the lesson</span>
           </div>
-          <div class="lp-float f1"><b class="ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></b><span><strong>Quick check</strong>Correct. Nice one.</span></div>
-          <div class="lp-float f2"><b class="ai">AI</b><span><strong>Tutor replied</strong>“Think of two skaters…”</span></div>
-          <div class="lp-float f3"><b class="up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></b><span><strong>Up next</strong>Made for your exam</span></div>
+        </a>
+      </section>
+      <section class="welcome-how" aria-labelledby="welcome-how-title">
+        <h2 id="welcome-how-title">How your feed takes shape</h2>
+        <div>
+          <article><h3>Bring your course</h3><p>Choose your subjects and units, or follow topics you’re curious about.</p></article>
+          <article><h3>Put an idea to the test</h3><p>Answer a quick check while you watch. Missed ideas can return for another try.</p></article>
+          <article><h3>Ask Quill</h3><p>Work through a tricky step with your study tutor, or ask what to watch next.</p></article>
         </div>
-      </section>
-
-      <section class="lp-marquee" aria-label="Video formats">
-        <div class="lp-row" id="lp-row-a"></div>
-        <div class="lp-row rev" id="lp-row-b"></div>
-      </section>
-
-      <section class="lp-stats" data-reveal>
-        <div><b data-count="46">46</b><span>video formats</span></div>
-        <div><b><span data-count="15">15</span>–<span data-count="50">50</span>s</b><span>per lesson</span></div>
-        <div><b data-count="15">15</b><span>free lessons to start</span></div>
-      </section>
-
-      <section class="lp-section" id="lp-features">
-        <p class="lp-eyebrow center" data-reveal>What makes it stick</p>
-        <h2 data-reveal>Feels like scrolling. <em>Works like studying.</em></h2>
-        <div class="lp-bento">
-          <article class="lp-tile wide t-local" data-reveal>
-            <div class="lp-tile-copy"><h3>Written for your world</h3><p>The same idea, explained with examples from where you live, at your level, for your exam.</p></div>
-            <div class="lp-quotes" id="lp-quotes">
-              <blockquote class="on"><small>In Accra</small>“Feel the trotro brake hard? That lurch forward is inertia.”</blockquote>
-              <blockquote><small>In London</small>“Feel the bus brake hard? That lurch forward is inertia.”</blockquote>
-            </div>
-          </article>
-          <article class="lp-tile t-quiz" data-reveal>
-            <h3>Pause to think</h3><p>The video waits for your answer. Try it:</p>
-            <div class="lp-quiz" id="lp-quiz">
-              <b>You push a wall. What does the wall do?</b>
-              <button type="button" data-k="0">Nothing</button>
-              <button type="button" data-k="1">Pushes back just as hard</button>
-              <button type="button" data-k="2">Pulls you in</button>
-              <small aria-live="polite"></small>
-            </div>
-          </article>
-          <article class="lp-tile t-tutor" data-reveal>
-            <h3>An AI tutor in every lesson</h3><p>Tap “I’m confused” and get a simpler explanation of exactly that part.</p>
-            <div class="lp-chat">
-              <span class="me">Why doesn’t the wall move?</span>
-              <span class="typing"><i></i><i></i><i></i></span>
-              <span class="ai">It does push back. It’s fixed to the whole building, so that huge mass barely moves.</span>
-            </div>
-          </article>
-          <article class="lp-tile t-exam" data-reveal>
-            <h3>Exam mode</h3><p>A countdown, what to focus on today, and mock exams from what you’ve watched.</p>
-            <div class="lp-exam"><div class="lp-exam-top"><strong>Your exam in <span data-count="23">23</span> days</strong><em><span data-count="68">68</span>% ready</em></div><div class="lp-meter"><i></i></div>
-              <ul><li>Electricity<span class="bad">needs work</span></li><li>Forces<span class="mid">getting there</span></li><li>Waves<span class="good">ready</span></li></ul></div>
-          </article>
-          <article class="lp-tile t-safe" data-reveal>
-            <h3>Safe for young learners</h3><p>Built to be engaging without the tricks.</p>
-            <ul class="lp-checks"><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Under-18s are set up by a parent</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>No comments or strangers for minors</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Break reminders and quiet nights</li><li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Lessons fact-checked, posts moderated</li></ul>
-          </article>
-          <article class="lp-tile wide t-app" data-reveal>
-            <div class="lp-tile-copy"><h3>Installs like an app</h3><p>Add it to your Home Screen in two taps. Smart reminders at the time you usually study, never late at night.</p></div>
-            <div class="lp-notifs"><div class="lp-notif n1"><span class="ld-logo"></span><span><strong>3 units are due for review</strong>5 minutes brings them back.</span></div><div class="lp-notif n2"><span class="ld-logo"></span><span><strong>The tutor answered your question</strong>“It does push back on you…”</span></div></div>
-          </article>
-        </div>
-      </section>
-
-      <section class="lp-section" id="lp-how">
-        <p class="lp-eyebrow center" data-reveal>How it works</p>
-        <h2 data-reveal>Set up once. <em>Then just swipe.</em></h2>
-        <ol class="lp-steps">
-          <li data-reveal><span>1</span><h3>Tell us what you study</h3><p>Your level, course or school, and exam date. Or just topics you’re curious about.</p></li>
-          <li data-reveal><span>2</span><h3>Lessons are made for you</h3><p>Each one is written, fact-checked and turned into a narrated video with captions and visuals.</p></li>
-          <li data-reveal><span>3</span><h3>Swipe, answer, remember</h3><p>What you miss comes back later, until you get it right twice.</p></li>
-        </ol>
-      </section>
-
-      <section class="lp-final" data-reveal>
-        <h2>Start learning, <mark>one swipe at a time.</mark></h2>
-        <p>Free to start. Sign in with Vidmoat and your first lessons are ready in a minute.</p>
-        <a class="btn primary ld-go lp-cta" href="/api/auth/vidmoat/start"><img class="vm-logo" src="https://www.vidmoat.com/logo-512.png" alt="" width="22" height="22">Continue with Vidmoat<span class="lp-shine" aria-hidden="true"></span></a>
       </section>
     </main>
-
     <footer class="ld-foot">
       <img src="https://www.vidmoat.com/logo-512.png" alt="" width="16" height="16">Built by <a href="https://www.vidmoat.com" target="_blank" rel="noopener noreferrer">Vidmoat</a>, a Buzz Innovations Ltd. company · <a href="https://github.com/fredabila/studytok-vidmoat" target="_blank" rel="noopener noreferrer">Open source</a>
     </footer>
@@ -159,7 +82,8 @@
   <!-- ================================================================ Onboarding -->
   <section id="onboard" class="onboard" hidden aria-label="Set up StudyGraph">
     <div class="ob-top">
-      <div class="ob-progress" role="progressbar" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1"><i></i></div>
+      <span class="ob-step-name" id="ob-step-name" aria-live="polite"></span>
+      <div class="ob-progress" aria-label="Setup progress" role="progressbar" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1"><i></i></div>
       <button type="button" class="ob-back" data-back aria-label="Back" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
       </button>
@@ -169,9 +93,8 @@
       <!-- Step 1: level -->
       <div class="step" data-step="1">
         <div class="ob-hero">
-          <div class="logo-mark" aria-hidden="true"></div>
-          <h1>Learn your syllabus,<br><mark>one swipe at a time.</mark></h1>
-          <p class="lead">Short, narrated lessons made for your course, level and exam. First, what are you studying at?</p>
+          <h1>Who’s learning?</h1>
+          <p class="lead">Choose a study level so your first lessons start in the right place.</p>
         </div>
         <div class="ob-who">
           <span class="field-label">Who is StudyGraph for?</span>
@@ -183,7 +106,7 @@
           <label class="consent" id="ob-consent" hidden><input type="checkbox" id="ob-consent-box"><span>I am the parent or guardian. Vidmoat accounts are for adults (18+), so I am setting StudyGraph up for my child with my own account and will supervise how they use it.</span></label>
           <p class="ob-note" id="ob-minor-note" hidden>Under 18? Ask a parent or guardian to sign in with their Vidmoat account and choose "My child" to set StudyGraph up for you.</p>
         </div>
-        <span class="field-label">Studying at</span>
+        <span class="field-label">Study level</span>
         <div id="levels" class="level-grid" role="radiogroup" aria-label="Study level"></div>
         <p class="ob-foot" id="ob-signin-hint" hidden>Already set up on another device? <button type="button" class="link" data-signin>Sign in with Vidmoat</button></p>
       </div>
@@ -198,9 +121,10 @@
         <label class="field" data-hide-for="lifelong university postgraduate"><span>Exam you're preparing for <em>optional</em></span><input name="exam" list="exams" placeholder="e.g. WASSCE, GCSE, AP, IB" maxlength="60"></label>
         <label class="field" data-hide-for="lifelong"><span>Exam date <em>optional: your feed leans towards revision as it nears</em></span><input name="examDate" type="date"></label>
         <div class="field">
-          <span>Also curious about <em>optional</em></span>
+          <span id="ob-topics-label">Topics you’re curious about</span>
           <div id="topics" class="chips" role="group" aria-label="Interests"></div>
         </div>
+        <details class="ob-personalise"><summary>Personalise my lessons <small>Optional</small></summary>
         <div class="field">
           <span>Outside school, what are you into? <em>optional, pick a few: some lessons will be set there (same syllabus, your world)</em></span>
           <div id="ob-worlds" class="chips" role="group" aria-label="What you are into outside school"></div>
@@ -209,6 +133,7 @@
           <span>How do you like to learn? <em>optional, pick any: your feed starts there, then learns what really works for you</em></span>
           <div id="ob-styles" class="chips" role="group" aria-label="How you like to learn"></div>
         </div>
+        </details>
       </form>
 
       <!-- Step 3: syllabus -->
@@ -216,10 +141,12 @@
         <h2 class="ob-title">Your syllabus</h2>
         <p class="lead" id="syllabus-lead">Untick anything you've already mastered. Your feed follows what stays ticked, in order.</p>
         <div id="syllabus"></div>
+        <div id="interest-review" class="chips" hidden aria-label="Topics in your feed"></div>
       </div>
     </div>
 
     <div class="ob-actions">
+      <button type="button" class="btn primary" id="ob-continue" data-step-action="1" disabled>Continue</button>
       <button type="submit" form="details" class="btn primary" data-step-action="2">Find my syllabus</button>
       <button type="button" class="btn primary" id="start" data-step-action="3" disabled>Start learning</button>
     </div>
@@ -235,7 +162,7 @@
     <section class="view view-feed" data-view="feed" aria-label="For You">
       <header class="feed-head">
         <span class="feed-heading"><img src="/icon.svg" width="27" height="27" alt=""><span class="feed-title">For You</span></span>
-        <span class="feed-head-spacer"><button type="button" id="open-quill" aria-haspopup="dialog"><img src="/icons/quill.png" alt="" width="28" height="28">Ask Quill</button><button type="button" id="goal-pill" class="goal-pill" hidden aria-label="Today's goal"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" class="gp-track"/><circle cx="10" cy="10" r="7.5" class="gp-fill" pathLength="100"/></svg><span class="gp-n">0/3</span></button><button type="button" class="refresh-btn light" data-refresh="feed" aria-label="Refresh feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></span>
+        <span class="feed-head-spacer"><button type="button" id="open-quill" aria-haspopup="dialog"><img src="/icons/quill.png" alt="" width="28" height="28">Ask Quill</button><button type="button" id="goal-pill" class="goal-pill" hidden aria-label="Today's goal"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" class="gp-track"/><circle cx="10" cy="10" r="7.5" class="gp-fill" pathLength="100"/></svg><span class="gp-n">0/3</span></button><button type="button" id="open-lineup" aria-haspopup="dialog">Lineup</button></span>
       </header>
       <div id="feed" class="feed" tabindex="0" aria-roledescription="carousel" aria-label="Video feed">
         <div id="track" class="track"></div>
