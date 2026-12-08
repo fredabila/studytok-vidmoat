@@ -244,13 +244,24 @@ async function route(req, res, url) {
     const { items, pending } = await nextItems(userId, count);
     // Keep generating after the response (serverless) / let it run (long-lived server).
     if (pending.length) waitUntil(Promise.allSettled(pending));
-    return send(res, 200, { items: await Promise.all(items.map((x) => publicVideo(x.video, userId, { why: x.why, pos: x.pos, queuedFor: x.queuedFor }))) });
+    const mode = url.searchParams.get('documents');
+    const summaries = await Promise.all(items.map((x, i) => publicVideo(x.video, userId, {
+      withDocument: mode !== 'none' && (mode !== 'first' || i === 0),
+      why: x.why, pos: x.pos, queuedFor: x.queuedFor,
+    })));
+    return send(res, 200, { items: summaries });
+  }
+
+  const docMatch = /^\/api\/videos\/([0-9a-f-]{36})\/document$/.exec(path);
+  if (req.method === 'GET' && docMatch) {
+    const document = await db.getDocument(docMatch[1]);
+    return document ? send(res, 200, { document }) : send(res, 404, { error: 'Playback document unavailable' });
   }
 
   const videoMatch = /^\/api\/videos\/([0-9a-f-]{36})$/.exec(path);
   if (req.method === 'GET' && videoMatch) {
     const v = await db.getVideo(videoMatch[1]);
-    return v ? send(res, 200, { item: await publicVideo(v, userId) }) : send(res, 404, { error: 'Not found' });
+    return v ? send(res, 200, { item: await publicVideo(v, userId, { withDocument: url.searchParams.get('documents') !== 'none' }) }) : send(res, 404, { error: 'Not found' });
   }
 
   // Engagement events: a batch { ctx, events: [...] } from telemetry.js, or one event { type, videoId, ... }.

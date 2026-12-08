@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Lessons are shared by everyone studying the same unit at the same level (and exam), with the
  * same lesson preferences. Default preferences add nothing, so the common case stays shared.
  */
-export const lessonKey = (unitId, audience) => `${unitId}|${audience.level}|${normalize(audience.exam || '')}${audience.lessonStyle || ''}`;
+export const lessonKey = (unitId, audience) => `${unitId}|${audience.level}|${normalize(audience.exam || '')}${audience.lessonStyle || ''}${audience.teaching ? '|teach:' + audience.teaching : ''}`;
 
 function fromBank(unit, covered) {
   const list = BANK[unit.topic] || [];
@@ -48,7 +48,7 @@ async function writeBatch(unit, audience, key, covered) {
   if (!lessons.length) throw new Error('No usable episodes');
   await kv.lpush(`covered:${key}`, ...lessons.flatMap((l) => [l.title, l.subtopic]));
   await kv.ltrim(`covered:${key}`, 0, 199);
-  await kv.lpush(`formats:${key}`, ...lessons.map((l) => l.format).reverse());
+  await kv.lpush(`formats:${key}`, ...lessons.map((l) => l.format));
   await kv.ltrim(`formats:${key}`, 0, 19);
   if (lessons.length > 1) await kv.rpush(`lessons:${key}`, ...lessons.slice(1));
   return lessons[0];

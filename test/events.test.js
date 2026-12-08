@@ -126,3 +126,56 @@ test('affinity shrinks to 0.5 without evidence; exploration decays', () => {
   const s = applyEvent(emptyState(), 'leave', { pct: 0.6 });
   assert.equal(s.watchN, 1); assert.equal(s.pctSum, 0.6);
 });
+
+test('distinct graded answers change the teaching strategy for that learner and unit', async (t) => {
+  const { teachingMode, learningFit } = await import('../server/feed/ranking.js');
+  const { audienceFor, nextItems } = await import('../server/feed/index.js');
+  const { config } = await import('../server/core/config.js');
+  const { readyKeyFor } = await import('../server/video/generator.js');
+  const enabled = config.anthropic.enabled;
+  config.anthropic.enabled = true;
+  t.after(() => { config.anthropic.enabled = enabled; });
+  const user = await saveProfile(null, { profile: { level: 'high-school' }, interests: ['physics'] });
+  for (let i = 0; i < 6; i++) {
+    const short = i < 3;
+    const v = await video(short ? 'rapid' : 'story', 'physics');
+    const unitId = short ? 'topic:physics' : 'topic:math';
+    await db.updateVideo(v.id, { unitId, duration: short ? 20 : 60, quiz: { options: ['x', 'y', 'z'], answerIndex: 1 } });
+    const answer = { type: 'quiz_answer', videoId: v.id, choice: short ? 0 : 1, correct: short };
+    const exit = { type: 'watch_end', videoId: v.id, watched: short ? 20 : 8 };
+    await ingest(user.id, { events: [answer, answer, exit, exit] });
+  }
+  const { learning } = await getSignals(user.id);
+  assert.equal(learning.units['topic:physics'].n, 3);
+  assert.equal(teachingMode(learning, 'topic:physics'), 'worked');
+  assert.equal(teachingMode(learning, 'topic:math'), 'transfer');
+  assert.equal(teachingMode(learning, 'topic:chemistry'), null);
+  const fit = learningFit(learning, { duration: 20, format: 'rapid' });
+  assert.ok(fit.lengthFit > 1 && fit.recallFit < 1);
+  assert.equal(learningFit((await getSignals('another-learner')).learning, { duration: 20 }).lengthFit, 1);
+  assert.equal(audienceFor({ ...user, prefs: { difficulty: 'harder' } }, 'worked').teaching, null);
+
+  const ready = await video('explain', 'physics');
+  Object.assign(ready, { unitId: 'topic:physics', teaching: 'worked', readyKey: readyKeyFor('topic:physics', audienceFor(user, 'worked')) });
+  await db.saveVideo(ready);
+  await db.markReady(ready);
+  const page = await nextItems(user.id, 1);
+  assert.equal(page.items[0].video.id, ready.id);
+  assert.equal(page.items[0].why.teaching, 'worked');
+  assert.equal(page.pending.length, 0);
+});
+
+test('optional predictions affect participation and leave mastery untouched', async () => {
+  const { learningFit } = await import('../server/feed/ranking.js');
+  const id = crypto.randomUUID();
+  for (let i = 0; i < 4; i++) {
+    const v = await video('prediction');
+    await db.updateVideo(v.id, { quiz: { prediction: true, options: ['a', 'b', 'c'], answerIndex: 1 } });
+    const pick = { type: 'prediction_pick', videoId: v.id, choice: 2 };
+    await ingest(id, { events: [{ type: 'quiz_shown', videoId: v.id }, pick, pick, { ...pick, type: 'quiz_answer' }] });
+  }
+  const { learning } = await getSignals(id);
+  assert.deepEqual(learning.participation, { n: 4, picked: 4 });
+  assert.deepEqual(learning.units, {});
+  assert.ok(learningFit(learning, { format: 'prediction' }).participationFit > 1);
+});

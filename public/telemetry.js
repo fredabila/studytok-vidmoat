@@ -58,7 +58,6 @@ export function flush(beacon = false) {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) { track('app_hidden'); flush(true); } else track('app_visible'); });
-window.addEventListener('pagehide', () => flush(true));
 
 /** Per-video watch bookkeeping: heartbeats while playing, scene changes, loops, pause/resume. */
 export class WatchTracker {
@@ -68,7 +67,11 @@ export class WatchTracker {
   }
   /** Called on every player state message. */
   tick(t, playing, now = Date.now()) {
-    if (playing && t > this.lastT) this.watched += Math.min(t - this.lastT, 0.5);
+    if (this.playing && t > this.lastT) {
+      const elapsed = Math.max(0, (now - this.lastTickAt) / 1000);
+      this.watched += Math.min(t - this.lastT, elapsed);
+    }
+    this.lastTickAt = now;
     if (t + 0.3 < this.lastT && this.lastT > 1) { this.loops++; track('loop', { videoId: this.videoId, loops: this.loops }); }
     this.lastT = t; this.maxT = Math.max(this.maxT, t);
     if (playing !== this.playing) {
@@ -87,6 +90,6 @@ export class WatchTracker {
   leave(dir) {
     if (!this.started && this.watched === 0) return;
     const pct = this.duration ? Math.min(1, Math.max(this.maxT, this.watched) / this.duration) : 0;
-    track('leave', { videoId: this.videoId, t: +this.lastT.toFixed(1), watched: +this.watched.toFixed(1), maxT: +this.maxT.toFixed(1), pct: +pct.toFixed(3), loops: this.loops, dir, early: this.watched < 2 });
+    track(dir === 'pagehide' ? 'watch_end' : 'leave', { videoId: this.videoId, sceneId: this.scene, t: +this.lastT.toFixed(1), watched: +this.watched.toFixed(1), maxT: +this.maxT.toFixed(1), pct: +pct.toFixed(3), loops: this.loops, dir, early: this.watched < 2 });
   }
 }

@@ -37,7 +37,7 @@ score = (affinity + progress + review − recency) × lessFactor
 Among the unit's ready videos the student has not seen or been served:
 
 ```
-score = quality × taste × diversity × fatigue × difficulty × freshness
+score = quality × taste × diversity × fatigue × difficulty × freshness × lengthFit × recallFit × participationFit
 ```
 
 * **quality** (`videoQuality`): everyone's engagement with this video, Bayesian-smoothed:
@@ -81,3 +81,11 @@ through, and fewer of the ones they skip.
   show a brand-new student still starts at unit 1.
 * Prefer multiplicative terms with a bounded range (0.6–1.4) in stage 2 so no single signal
   can dominate quality.
+
+## Individual learning evidence
+
+The model uses the latest observation per distinct video. For each duration band (up to 30 seconds, 31–50 seconds, or longer) it keeps up to eight watch fractions. Fractions use seconds played and are capped at one. The format model uses up to eight graded answers per format. A format or length adjustment requires three examples in the candidate group and three in other groups. Both group means have a neutral prior. Prediction participation has a smaller influence after four distinct rounds and uses up to twelve rounds.
+
+Unit-level teaching uses up to eight graded checks and requires at least three. With one correct and one incorrect answer as a prior, a score at or below 0.40 requests a worked example and a score at or above 0.75 requests a transfer challenge. These are initial tuning thresholds. Explicit easier or harder settings take precedence. The teaching mode is part of the shared lesson queue and video cache key. A ready standard lesson can play while an adapted version is being written. The offline bank continues to serve authored lessons.
+
+To evaluate the changes, compare later graded answers on the same unit alongside watch time. Answers within a lesson measure immediate performance. Measuring delayed learning requires later checks.

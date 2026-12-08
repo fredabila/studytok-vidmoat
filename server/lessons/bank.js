@@ -1,6 +1,22 @@
 // Hand-written lessons used when no Anthropic credentials are configured (and as a fallback when
 // a Claude call fails). Two per topic. Facts are deliberately well established and rounded.
 
+// Platform view of the same toss, first at constant speed and then under braking.
+function trainToss(braking) {
+  const train = [
+    { t: 0, x: -250, y: 118 }, { t: 0.5, x: 0, y: 118 },
+    { t: 0.75, x: braking ? 50 : 125, y: 118 }, { t: 1, x: braking ? 55 : 250, y: 118 },
+  ];
+  const coin = [48, -135, -196, -135, 48].map((y, i) => ({ t: i / 4, x: -250 + i * 125, y }));
+  return { kind: 'motion', layers: [
+    { shape: 'box', width: 800, height: 24, color: '#506579', points: [{ t: 0, x: 0, y: 187 }] },
+    { shape: 'path', width: 320, height: 120, color: 'accent',
+      path: 'M5 6 H81 Q89 6 92 24 L98 61 V77 H91 A9 16 0 0 1 73 77 H26 A9 16 0 0 1 8 77 H2 V12 Z M12 18 V42 H28 V18 Z M36 18 V42 H52 V18 Z M60 18 V42 H78 V18 Z',
+      points: train },
+    { shape: 'disc', width: 36, height: 36, color: '#FFD451', points: coin },
+  ] };
+}
+
 export const BANK = {
   biology: [
     {
@@ -48,6 +64,18 @@ export const BANK = {
       ],
       quiz: { question: 'Which law explains seatbelts?', options: ["Newton's first law", 'Law of gravity', "Ohm's law"], answerIndex: 0 },
       takeaway: 'Things keep moving until a force stops them',
+    },
+    {
+      format: 'prediction', subtopic: 'The train toss', title: 'Toss a coin on a moving train',
+      hook: 'You toss a coin straight up on a smoothly cruising train. Where does it land?', hookTerm: 'coin',
+      ambient: 'none',
+      quiz: { question: 'You toss a coin straight up on a smoothly cruising train. Where does it land?',
+        options: ['Behind you', 'Back in your hand', 'In front of you'], answerIndex: 1, explanation: 'The coin already shared your forward speed.' },
+      beats: [
+        { text: 'From the platform, the coin traces an arc. From your seat, it goes straight up and down.', keyTerm: 'Two viewpoints', visual: trainToss(false) },
+        { text: 'Now let the train brake mid-toss. Your seat slows down while the coin carries on ahead.', keyTerm: 'Hit the brakes', visual: trainToss(true) },
+      ],
+      takeaway: 'Watch the seat as well as the coin.',
     },
   ],
   space: [
@@ -120,6 +148,18 @@ export const BANK = {
       ],
       quiz: { question: 'What happens with each fold?', options: ['Thickness doubles', 'Adds 1 mm', 'Stays the same'], answerIndex: 0 },
       takeaway: 'Doubling gets huge faster than intuition expects',
+    },
+    {
+      format: 'prediction', subtopic: 'The last lily pad', title: 'The pond is filling up',
+      hook: 'Lily pads double daily. The pond is full on day 30. When was it half full?', hookTerm: 'double',
+      ambient: 'lily pads pond',
+      quiz: { question: 'Lily pads double daily. The pond is full on day 30. When was it half full?',
+        options: ['Day 15', 'Day 28', 'Day 29'], answerIndex: 2, explanation: 'Half a pond needs just one more doubling.' },
+      beats: [
+        { text: 'Rewind one day at a time: full, half, quarter. By day 28, three quarters of the water was still clear.', keyTerm: 'Run it backwards', visual: { kind: 'timeline', items: ['Day 28|Quarter full', 'Day 29|Half full', 'Day 30|Completely full'] } },
+        { text: 'Give the same patch a pond twice as big. It buys you just one extra day.', keyTerm: 'Double the pond', visual: { kind: 'equation', title: 'One day later', items: ['1 pond × 2 = 2 ponds'] } },
+      ],
+      takeaway: 'To find halfway, rewind one doubling.',
     },
   ],
   chemistry: [

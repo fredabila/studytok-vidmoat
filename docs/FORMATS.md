@@ -1,10 +1,11 @@
 # Video formats
 
-A format is a kind of video: what scenes it has, how it looks and sounds. All eight live in
+A format is a kind of video: what scenes it has, how it looks and sounds. All nine live in
 `server/video/formats.js`; the composer (`server/video/compose.js`) renders any of them.
 
 | id | Name | Scenes | Skin highlights |
 | --- | --- | --- | --- |
+| `prediction` | Call it | opening puzzle · optional pick · reveal · visual explanation · change one condition | Large answer reveal, Comic Pop captions, upbeat music, voice *nova* |
 | `explain` | Explainer | hook · beats (teaching visual each) · quiz · reveal · outro | Montserrat 900, Karaoke captions, lo-fi piano, voice *marin* |
 | `mythbust` | Myth vs fact | hook · MYTH stamp · FACT stamp · 2 beats (WHY / AND) · myth-or-fact quiz · outro | Anton uppercase with outline, Boxed Red captions, Moody grade, glitch cuts, suspense music, voice *ash* |
 | `rapid` | 5 things | hook · items (numbered bar over footage) · silent recap · quiz · outro | Bungee, Comic Pop captions, Vivid grade, whip-pans, upbeat music, voice *nova* |
@@ -15,6 +16,10 @@ A format is a kind of video: what scenes it has, how it looks and sounds. All ei
 | `chat` | DM thread | hook · message bubbles (one per scene) · quiz · in one line | Inter, Minimal captions, Matte grade, push cuts, lo-fi, voice *coral* |
 
 ## The scene model
+
+An individual beat or rapid-fire item can carry its own motion scene. The lesson writer chooses up to four shapes, labels or custom silhouettes and places each on a separate Vidmoat track. Each layer can have up to six keyframes for position, scale and opacity. Their times are fractions of the beat, so the same choreography follows the actual narration duration. Set the lesson's ambient query to `none` for a graphics-only background. A lesson can mix these scenes with photographs, footage and teaching cards.
+
+The offline train-toss lesson demonstrates this with two versions of the same shot. Its `prediction` sample is available in the existing preview command, `npm run preview -- --format=prediction`.
 
 `FORMATS[id].scenes(lesson)` returns an ordered list of scenes:
 

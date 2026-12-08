@@ -186,6 +186,40 @@ export const FORMAT_LIGHTNESS = { rapid: 1, flashcards: 0.9, mythbust: 0.8, chat
 // How gentle each format is, for difficulty adaptation (1 = gentlest).
 export const FORMAT_GENTLENESS = { explain: 1, why: 0.9, chat: 0.9, story: 0.8, mythbust: 0.6, rapid: 0.6, flashcards: 0.4, examdrill: 0 };
 
+export const lengthBand = (seconds) => seconds <= 30 ? 'short' : seconds <= 50 ? 'medium' : 'long';
+
+export function teachingMode(model, unitId) {
+  const cell = model?.units[unitId];
+  if (!cell || cell.n < 3) return null;
+  const recall = (1 + cell.total) / (2 + cell.n);
+  if (recall <= 0.4) return 'worked';
+  if (recall >= 0.75) return 'transfer';
+  return null;
+}
+
+// Compare two observed groups before favouring one. Shrink small samples towards neutral.
+function relativeFit(cells = {}, key) {
+  const current = cells[key];
+  if (!current || current.n < 3) return 1;
+  let n = 0, total = 0;
+  for (const [other, cell] of Object.entries(cells)) {
+    if (other !== key) { n += cell.n; total += cell.total; }
+  }
+  if (n < 3) return 1;
+  const difference = (current.total + 2) / (current.n + 4) - (total + 2) / (n + 4);
+  return 1 + 0.3 * difference;
+}
+
+export function learningFit(model, video) {
+  const rounds = model?.participation;
+  return {
+    lengthFit: video.duration > 0 ? relativeFit(model?.lengths, lengthBand(video.duration)) : 1,
+    recallFit: relativeFit(model?.formats, video.format || 'explain'),
+    participationFit: video.format === 'prediction' && rounds?.n >= 4
+      ? 1 + 0.16 * ((rounds.picked + 2) / (rounds.n + 4) - 0.5) : 1,
+  };
+}
+
 /**
  * Scores one ready video for this student right now.
  * @param video    { id, format, topic, createdAt }
@@ -217,6 +251,7 @@ export function scoreVideo(video, stats, signals = {}, session = {}, { rand = Ma
   const ageDays = video.createdAt ? Math.max(0, (now - Date.parse(video.createdAt)) / 86400000) : 30;
   const freshness = 1 + 0.08 * Math.exp(-ageDays / 14);
 
-  const score = quality * taste * diversity * fatigue * difficulty * freshness;
-  return { score, parts: { quality: +quality.toFixed(3), formatAffinity: +formatAffinity.toFixed(3), topicAffinity: +topicAffinity.toFixed(3), diversity, fatigue: +fatigue.toFixed(3), difficulty: +difficulty.toFixed(3), freshness: +freshness.toFixed(3) } };
+  const fit = learningFit(signals.learning, video);
+  const score = quality * taste * diversity * fatigue * difficulty * freshness * fit.lengthFit * fit.recallFit * fit.participationFit;
+  return { score, parts: { ...fit, quality: +quality.toFixed(3), formatAffinity: +formatAffinity.toFixed(3), topicAffinity: +topicAffinity.toFixed(3), diversity, fatigue: +fatigue.toFixed(3), difficulty: +difficulty.toFixed(3), freshness: +freshness.toFixed(3) } };
 }

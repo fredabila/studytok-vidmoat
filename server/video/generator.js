@@ -55,7 +55,7 @@ export async function startVideo(unit, audience, { requestedBy } = {}) {
   const video = {
     id: randomUUID(), unitId: unit.id, unitTitle: unit.title, topic: unit.topic, level: audience.level,
     readyKey: readyKeyFor(unit.id, audience), status: 'generating',
-    createdAt: new Date().toISOString(), requestedBy: requestedBy || null,
+    teaching: audience.teaching || null, createdAt: new Date().toISOString(), requestedBy: requestedBy || null,
   };
   await saveVideo(video);
   const done = enqueue(() => buildWithRetry(video, unit, audience)).catch(async (err) => {
@@ -94,7 +94,9 @@ async function buildVideo(video, unit, audience) {
       await updateVideo(video.id, { unitId: unit.id, unitTitle: unit.title, readyKey: readyKeyFor(unit.id, audience) });
     }
   }
-  await updateVideo(video.id, { lesson, lessonSource: source, format: lesson.format });
+  const fallback = source === 'bank' && audience.teaching
+    ? { teaching: null, readyKey: readyKeyFor(unit.id, { ...audience, teaching: null }) } : {};
+  await updateVideo(video.id, { ...fallback, lesson, lessonSource: source, format: lesson.format });
   const lessonMs = Date.now() - started;
   const skin = formatOf(lesson.format).skin;
 

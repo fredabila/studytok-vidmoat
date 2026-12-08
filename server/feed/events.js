@@ -20,6 +20,7 @@
 import { kv } from '../core/kv.js';
 import * as db from '../core/db.js';
 import { applyEvent, emptyState } from './ranking.js';
+import { rememberObservations, learnerModel } from './learner.js';
 import { audienceFor } from './index.js';
 
 // ---- Taxonomy ------------------------------------------------------------------------------------
@@ -34,6 +35,8 @@ export const EVENT_SPECS = {
   signin_click: { fields: { where: 's' } },
   load_more: { fields: { count: 'i', ms: 'n', ready: 'i', generating: 'i' } },
   end_reached: { fields: {} },
+  playback_ready: { video: true, fields: { ms: 'n', active: 'b' } },
+  playback_retry: { video: true, fields: {} },
   player_error: { video: true, fields: { msg: 's' } },
   gen_wait: { video: true, fields: { ms: 'n', outcome: 's' } },
   // feed consumption
@@ -45,7 +48,8 @@ export const EVENT_SPECS = {
   resume: { video: true, fields: { t: 'n' } },
   loop: { video: true, fields: { loops: 'i' } },
   complete: { video: true, fields: {} },
-  leave: { video: true, fields: { t: 'n', watched: 'n', maxT: 'n', pct: 'p', loops: 'i', dir: 's', early: 'b', watchedSec: 'n' } },
+  leave: { video: true, fields: { t: 'n', watched: 'n', maxT: 'n', pct: 'p', loops: 'i', dir: 's', early: 'b', watchedSec: 'n', sceneId: 's' } },
+  watch_end: { video: true, fields: { t: 'n', watched: 'n', maxT: 'n', pct: 'p', loops: 'i', sceneId: 's' } },
   skip: { video: true, fields: {} }, // legacy: an early leave
   rewatch: { video: true, fields: {} },
   // reactions
@@ -56,6 +60,7 @@ export const EVENT_SPECS = {
   less: { video: true, fields: { t: 'n' } },
   why_open: { video: true, fields: {} },
   // quiz
+  prediction_pick: { video: true, fields: { choice: 'i' } },
   quiz_shown: { video: true, fields: { t: 'n' } },
   quiz_hold: { video: true, fields: { t: 'n' } },
   quiz_answer: { video: true, fields: { choice: 'i', correct: 'b', ms: 'n' } },
@@ -79,9 +84,10 @@ const str = (v, n = 80) => String(v ?? '').slice(0, n);
 /** Validates one raw event into a clean one (or null). */
 export function cleanEvent(raw) {
   const spec = raw && EVENT_SPECS[raw.type];
-  if (!spec) return null;
+  if (!spec || !Object.hasOwn(EVENT_SPECS, raw.type)) return null;
   if (spec.video && !/^[0-9a-f-]{36}$/.test(String(raw.videoId || ''))) return null;
   const out = { type: raw.type, at: clampNum(raw.at, 4102444800000) || Date.now() };
+  if (Number.isSafeInteger(raw.seq) && raw.seq >= 0) out.seq = raw.seq;
   if (spec.video) out.videoId = raw.videoId;
   for (const [k, kind] of Object.entries(spec.fields)) {
     if (raw[k] === undefined || raw[k] === null) continue;
@@ -133,9 +139,20 @@ export async function ingest(userId, batch) {
   };
   const writes = [];
   const log = [];
+  const observations = [];
   let accepted = 0;
 
   for (const e of events) {
+    const v = e.videoId ? await videoOf(e.videoId) : null;
+    if (e.videoId && !v) continue;
+    if (e.type === 'quiz_answer') {
+      if (v.quiz?.prediction || v.format === 'prediction') continue;
+      if (e.choice != null && Number.isInteger(v.quiz?.answerIndex)) {
+        if (e.choice >= (v.quiz.options?.length || 0)) continue;
+        e.correct = e.choice === v.quiz.answerIndex;
+      } else if (typeof e.correct !== 'boolean') continue;
+    }
+    accepted++;
     // Session boundaries: a new session after 30 quiet minutes or a new page load.
     if ((ctx.sid && session.sid !== ctx.sid) || (session.lastAt && e.at - session.lastAt > SESSION_GAP_MS)) {
       session = { ...emptySession(), sid: ctx.sid, startedAt: e.at };
@@ -145,15 +162,12 @@ export async function ingest(userId, batch) {
     signals.lastSeenAt = Math.max(signals.lastSeenAt, e.at);
     signals.hours[hourOf(e.at, ctx.tz)]++;
 
-    const v = e.videoId ? await videoOf(e.videoId) : null;
-    if (e.videoId && !v) continue;
-    accepted++;
     const unitId = v ? v.unitId || (v.topic ? `topic:${v.topic}` : null) : null;
     const format = v?.format || 'explain';
     const topic = v?.topic || 'general';
     const unitEvent = (type, extra) => { if (unitId) progress[unitId] = applyEvent(progress[unitId] || emptyState(), type, { ...extra, now: e.at }); };
     writes.push(kv.hincrby(`events:day:${day(e.at)}`, e.type, 1));
-    log.push(JSON.stringify({ u: userId.slice(0, 8), ...e, f: v ? format : undefined, tp: v ? topic : undefined }));
+    log.push(JSON.stringify({ u: userId.slice(0, 8), sid: ctx.sid, ...e, f: v ? format : undefined, tp: v ? topic : undefined, teaching: v?.teaching || undefined }));
 
     switch (e.type) {
       case 'impression': writes.push(stat(v.id, 'impressions')); break;
@@ -165,7 +179,7 @@ export async function ingest(userId, batch) {
         if (v.readyKey) {
           writes.push(kv.zincrby('popular:units', 1, v.readyKey));
           const user = await db.getUser(userId);
-          if (user) writes.push(kv.set(`popular:audience:${v.readyKey}`, { unitId: v.unitId, audience: audienceFor(user) }));
+          if (user) writes.push(kv.set(`popular:audience:${v.readyKey}`, { unitId: v.unitId, audience: audienceFor(user, v.teaching) }));
         }
         writes.push(kv.lpush(`user:${userId}:history`, v.id), kv.ltrim(`user:${userId}:history`, 0, 199));
         unitEvent('view');
@@ -182,8 +196,14 @@ export async function ingest(userId, batch) {
         unitEvent('complete');
         break;
       }
+      case 'watch_end':
       case 'leave': {
         const pct = e.pct ?? (v.duration ? Math.min(1, (e.maxT ?? e.watched ?? 0) / v.duration) : 0);
+        const watched = e.watched ?? e.watchedSec;
+        if (v.duration > 0 && Number.isFinite(watched)) {
+          observations.push({ type: 'watch', id: v.id, at: e.at, duration: v.duration, fraction: Math.min(1, watched / v.duration) });
+        }
+        if (e.type === 'watch_end') break;
         const early = e.early ?? ((e.watched ?? e.watchedSec ?? 0) < 2);
         writes.push(stat(v.id, 'leaves'), stat(v.id, 'watchSec', Math.round(Math.min(600, e.watched ?? e.watchedSec ?? 0))), stat(v.id, 'pctSum', Math.round(pct * 100)), stat(v.id, WATCH_BUCKET(pct)));
         writes.push(fstat(v, 'leaves'), fstat(v, 'pctSum', Math.round(pct * 100)));
@@ -214,7 +234,7 @@ export async function ingest(userId, batch) {
       case 'unlike': {
         if (!(await db.inSet(userId, 'liked', v.id))) break;
         writes.push(db.removeFromSet(userId, 'liked', v.id), stat(v.id, 'likes', -1), fstat(v, 'likes', -1));
-        bump(signals.formats, format, 'likes', -1);
+        bump(signals.formats, format, 'likes', -1); bump(signals.topics, topic, 'likes', -1);
         unitEvent('unlike');
         break;
       }
@@ -227,15 +247,28 @@ export async function ingest(userId, batch) {
       case 'unsave': {
         if (!(await db.inSet(userId, 'saved', v.id))) break;
         writes.push(db.removeFromSet(userId, 'saved', v.id), stat(v.id, 'saves', -1), fstat(v, 'saves', -1));
+        bump(signals.formats, format, 'saves', -1); bump(signals.topics, topic, 'saves', -1);
         break;
       }
       case 'less': writes.push(stat(v.id, 'less'), fstat(v, 'less')); bump(signals.formats, format, 'less'); bump(signals.topics, topic, 'less'); unitEvent('less'); break;
       case 'why_open': writes.push(stat(v.id, 'whyOpens')); break;
-      case 'quiz_shown': writes.push(stat(v.id, 'quizShown')); break;
+      case 'prediction_pick':
+        if (v.quiz?.prediction && Number.isInteger(e.choice) && e.choice < v.quiz.options.length) {
+          observations.push({ type: 'prediction', id: v.id, at: e.at, action: 'picked' });
+          writes.push(stat(v.id, 'predictions'));
+        }
+        break;
+      case 'quiz_shown':
+        if (v.quiz?.prediction) observations.push({ type: 'prediction', id: v.id, at: e.at, action: 'shown' });
+        writes.push(stat(v.id, 'quizShown'));
+        break;
       case 'quiz_hold': writes.push(stat(v.id, 'quizHeld')); break;
       case 'quiz_answer': {
         if (await db.inSet(userId, 'answered', v.id)) break;
         writes.push(db.addToSet(userId, 'answered', v.id), stat(v.id, e.correct ? 'quizRight' : 'quizWrong'), fstat(v, e.correct ? 'quizRight' : 'quizWrong'));
+        if (unitId && Number.isInteger(e.choice) && Number.isInteger(v.quiz?.answerIndex)) {
+          observations.push({ type: 'answer', id: v.id, at: e.at, unit: unitId, format, correct: e.correct });
+        }
         if (e.ms) writes.push(stat(v.id, 'answerMs', Math.round(Math.min(120000, e.ms))));
         if (Number.isInteger(e.choice)) writes.push(stat(v.id, `choice${Math.min(2, e.choice)}`));
         bump(signals.formats, format, e.correct ? 'right' : 'wrong'); bump(signals.topics, topic, e.correct ? 'right' : 'wrong');
@@ -254,10 +287,11 @@ export async function ingest(userId, batch) {
   }
 
   writes.push(
+    rememberObservations(userId, observations),
     kv.set(`user:${userId}:signals`, signals),
     kv.set(`user:${userId}:session`, session),
     kv.set(`user:${userId}:progress`, progress),
-    kv.lpush('events:log', ...log), kv.ltrim('events:log', 0, 19999),
+    log.length ? kv.lpush('events:log', ...log).then(() => kv.ltrim('events:log', 0, 19999)) : null,
   );
   await Promise.all(writes.flat());
   return { accepted };
@@ -271,15 +305,18 @@ export async function noteServed(userId, videos) {
   await kv.set(`user:${userId}:session`, session);
 }
 
-export const getSignals = async (userId) => ({ ...emptySignals(), ...((await kv.get(`user:${userId}:signals`)) || {}) });
+export async function getSignals(userId) {
+  const [signals, learning] = await Promise.all([kv.get(`user:${userId}:signals`), learnerModel(userId)]);
+  return { ...emptySignals(), ...signals, learning };
+}
 export async function getSession(userId) {
   const s = { ...emptySession(), ...((await kv.get(`user:${userId}:session`)) || {}) };
   return s.lastAt && Date.now() - s.lastAt > SESSION_GAP_MS ? { ...emptySession(), sid: s.sid } : s;
 }
 
 // ---- Public, anonymous aggregates (GET /api/stats) ------------------------------------------------
+const num = (h, k) => Number(h?.[k]) || 0;
 export async function stats({ formats = [] } = {}) {
-  const num = (h, k) => Number(h?.[k]) || 0;
   const byFormat = {};
   for (const f of formats) {
     const h = await kv.hgetall(`stats:format:${f}`);
@@ -303,18 +340,19 @@ export async function stats({ formats = [] } = {}) {
 
 /** How each format performs on a topic, as a multiplier around 1 (shrunk toward 1 with little data). */
 export async function formatPerformance(topic, formats) {
-  const out = {};
-  for (const f of formats) {
+  const entries = await Promise.all(formats.map(async (f) => {
     const h = (await kv.hgetall(`stats:format:${f}:${topic}`)) || (await kv.hgetall(`stats:format:${f}`)) || {};
-    const leaves = Number(h.leaves) || 0, views = Number(h.views) || 0;
-    if (!leaves && !views) { out[f] = 1; continue; }
-    const meanWatch = leaves ? Number(h.pctSum) / 100 / leaves : 0.5;
-    const completion = views ? (Number(h.completes) || 0) / views : 0.5;
-    const skipRate = views ? (Number(h.skips) || 0) / views : 0;
-    const raw = 0.5 + meanWatch * 0.6 + completion * 0.4 - skipRate * 0.5; // ≈1 for an average video
+    const leaves = num(h, 'leaves'), views = num(h, 'views');
+    if (!leaves && !views) return [f, 1];
+    const rate = (field, total, fallback = 0) => total ? Math.min(1, num(h, field) / total) : fallback;
+    const watch = rate('pctSum', 100 * leaves, 0.5);
+    const completion = rate('completes', views, 0.5);
+    const saves = rate('saves', views);
+    const skips = rate('skips', Math.max(leaves, views));
+    const raw = 0.5 + watch * 0.6 + completion * 0.4 + saves * 0.2 - skips * 0.5;
     const n = Math.max(leaves, views);
-    const conf = n / (n + 20);
-    out[f] = +Math.max(0.6, Math.min(1.4, 1 + conf * (raw - 1))).toFixed(3);
-  }
-  return out;
+    const weight = 1 + n / (n + 20) * (raw - 1);
+    return [f, +Math.max(0.6, Math.min(1.4, weight)).toFixed(3)];
+  }));
+  return Object.fromEntries(entries);
 }

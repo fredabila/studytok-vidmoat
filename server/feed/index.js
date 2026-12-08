@@ -11,8 +11,9 @@ import { level as levelOf, LEVEL_BY_ID } from '../curriculum/levels.js';
 import { getUnit, getProgram, interestUnit, customUnit } from '../curriculum/index.js';
 import { lessonKey } from '../lessons/index.js';
 import { startVideo, readyKeyFor } from '../video/generator.js';
-import { pickUnits, mastery, scoreVideo, exploreRate, applyEvent, emptyState } from './ranking.js';
+import { pickUnits, mastery, teachingMode, scoreVideo, exploreRate, applyEvent, emptyState } from './ranking.js';
 import { ingest, getSignals, getSession, noteServed } from './events.js';
+import { learnerModel } from './learner.js';
 import { kv } from '../core/kv.js';
 import * as db from '../core/db.js';
 
@@ -63,13 +64,14 @@ export async function saveProfile(userId, body) {
   return user;
 }
 
-export function audienceFor(user) {
+export function audienceFor(user, mode = null) {
   const p = user.profile || cleanProfile();
   const lvl = levelOf(p.level);
   const prefs = cleanPrefs(user.prefs || {});
   // Only non-default lesson preferences change the lesson key, so defaults stay shared.
   const lessonStyle = ['length', 'visuals', 'difficulty'].filter((k) => prefs[k] !== DEFAULT_PREFS[k]).map((k) => `|${k[0]}:${prefs[k]}`).join('');
-  return { level: lvl.id, levelLabel: lvl.label, audience: lvl.audience, country: p.country, institution: p.institution, exam: p.exam, prefs, lessonStyle };
+  const teaching = config.anthropic.enabled && prefs.difficulty === 'standard' ? mode : null;
+  return { teaching, level: lvl.id, levelLabel: lvl.label, audience: lvl.audience, country: p.country, institution: p.institution, exam: p.exam, prefs, lessonStyle };
 }
 
 /**
@@ -184,9 +186,12 @@ async function starter(userId, level, taken) {
 export async function nextItems(userId, count = 3) {
   const user = await db.getUser(userId);
   const audience = audienceFor(user);
-  const { candidates, hasCourse } = await candidatesFor(user);
-  const [states, signals, session] = await Promise.all([getProgress(userId), getSignals(userId), getSession(userId)]);
-  const recent = (await kv.lrange(`user:${userId}:recentUnits`, 0, 9)) || [];
+  const [{ candidates, hasCourse }, states, signals, session, recent, building] = await Promise.all([
+    candidatesFor(user), getProgress(userId), getSignals(userId), getSession(userId),
+    kv.lrange(`user:${userId}:recentUnits`, 0, 9), generatingFor(userId),
+  ]);
+  const blocked = await db.inAnySet(userId, ['served', 'seen'], building.map((v) => v.id));
+  const prefetched = building.filter((_, i) => !blocked[i]);
 
   // No exploration for a new student's first videos (start at the beginning of the syllabus);
   // then a share that decays as the algorithm learns the student.
@@ -194,14 +199,20 @@ export async function nextItems(userId, count = 3) {
   const picks = pickUnits(candidates, states, recent, Math.min(candidates.length, count + 4), { hasCourse, explore: exploreRate(servedSoFar) });
   const pending = [];
   const taken = new Set();
-  let generating = (await generatingFor(userId)).length;
+  let generating = building.length;
 
   const ready = [];
   const unready = [];
   // As videos are chosen for this page, treat them as the session's most recent for diversity.
   const pageSession = { ...session, lastFormats: [...(session.lastFormats || [])], lastTopics: [...(session.lastTopics || [])] };
   for (const pick of picks) {
-    const best = await reusable(userId, readyKeyFor(pick.unit.id, audience), taken, { signals, session: pageSession });
+    pick.audience = audienceFor(user, teachingMode(signals.learning, pick.unit.id));
+    const options = { signals, session: pageSession };
+    let best = await reusable(userId, readyKeyFor(pick.unit.id, pick.audience), taken, options);
+    if (!best && pick.audience.teaching) {
+      best = await reusable(userId, readyKeyFor(pick.unit.id, audience), taken, options);
+      if (best) unready.push({ ...pick, aheadOnly: true });
+    }
     if (best) {
       taken.add(best.video.id);
       ready.push({ pick, video: best.video, videoParts: best.parts });
@@ -211,22 +222,27 @@ export async function nextItems(userId, count = 3) {
     } else unready.push(pick);
   }
 
-  const items = ready.slice(0, count).map(({ pick, video, videoParts }) => ({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, video: videoParts }, pos: pick.pos || null }));
+  const items = ready.slice(0, count).map(({ pick, video, videoParts }) => ({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, video: videoParts, teaching: video.teaching === pick.audience.teaching ? video.teaching : null }, pos: pick.pos || null }));
 
   // Start what is missing: the most important missing unit always, enough to fill this page,
   // plus a few ahead (bounded per viewer).
   let started = 0;
   for (const pick of unready) {
-    const needed = items.length < count;
+    const needed = !pick.aheadOnly && items.length < count;
+    if (pick.aheadOnly && generating >= config.generation.readyAhead) continue;
     if (!needed && started > 0 && generating >= config.generation.readyAhead) break;
-    started++;
-    const video = await startFor(userId, pick.unit, audience, pending);
-    generating++;
+    const key = readyKeyFor(pick.unit.id, pick.audience);
+    let video = prefetched.find((v) => v.readyKey === key);
+    if (!video) {
+      video = await startFor(userId, pick.unit, pick.audience, pending);
+      started++;
+      generating++;
+    }
     if (needed) {
       // While it generates, show a starter from the library instead of a waiting slide.
       const fill = await starter(userId, audience.level, taken);
       if (fill) { taken.add(fill.id); items.push({ video: fill, unit: null, why: { starter: true }, pos: null, queuedFor: pick.unit.title }); }
-      items.push({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind }, pos: pick.pos || null });
+      items.push({ video, unit: pick.unit, why: { ...pick.parts, kind: pick.kind, teaching: pick.audience.teaching }, pos: pick.pos || null });
     }
   }
   // Keep the page to `count` ready-or-generating items, generating ones last.
@@ -248,13 +264,13 @@ export async function nextItems(userId, count = 3) {
 /** Right after setup: start generating the student's first units so the feed opens without a wait. */
 export async function prefetch(userId) {
   const user = await db.getUser(userId);
-  const audience = audienceFor(user);
-  const { candidates, hasCourse } = await candidatesFor(user);
+  const [model, { candidates, hasCourse }] = await Promise.all([learnerModel(userId), candidatesFor(user)]);
   const picks = pickUnits(candidates, await getProgress(userId), [], Math.min(candidates.length, config.generation.readyAhead), { hasCourse, explore: 0 });
   const pending = [];
   let generating = (await generatingFor(userId)).length;
   for (const pick of picks) {
     if (generating >= config.generation.readyAhead) break;
+    const audience = audienceFor(user, teachingMode(model, pick.unit.id));
     const have = (await db.readyIds(readyKeyFor(pick.unit.id, audience), 1)).length;
     if (have) continue;
     await startFor(userId, pick.unit, audience, pending);
@@ -295,6 +311,7 @@ export async function publicVideo(v, userId, { withDocument = true, why, pos, qu
     subtopic: v.lesson?.subtopic || null,
     duration: v.duration || null,
     poster: v.poster || null,
+    teaching: v.teaching || undefined,
     narrated: Boolean(v.narrated),
     quiz: ready ? v.quiz || null : null,
     scenes: ready ? v.scenes || [] : [],

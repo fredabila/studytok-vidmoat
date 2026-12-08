@@ -5,6 +5,7 @@
 // (a cream study card with ink text), so formats look different from each other.
 
 export const CARD = { w: 960, h: 720, y: -130 };
+export const MOTION_TRACK = 17;
 const FONT = "'Montserrat', 'Inter', sans-serif";
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,6 +89,28 @@ export function teachingVisual(v, { id, start, duration, track, accent, theme = 
   const items = v.items || [];
   const t = themeOf(theme, accent);
   switch (v.kind) {
+    case 'motion':
+      return v.layers.flatMap((layer, index) => {
+        const clipId = `${id}layer${index}`;
+        const color = layer.color === 'accent' ? accent : layer.color;
+        const first = layer.points[0];
+        const graphic = layer.shape === 'path'
+          ? `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 100 100" preserveAspectRatio="none"><path fill="${color}" d="${esc(layer.path)}"/></svg>`
+          : `<div class="object">${layer.shape === 'label' ? esc(layer.label) : ''}</div>`;
+        const size = Math.max(12, Math.min(76, layer.height * 0.75, layer.width / (0.7 * (layer.label.length || 1))));
+        const css = `.object{width:${layer.width}px;height:${layer.height}px;display:grid;place-items:center;border-radius:${layer.shape === 'disc' ? '50%' : '0'};
+          background:${layer.shape === 'label' ? 'transparent' : color};color:${color};font:800 ${size}px ${FONT};white-space:nowrap}`;
+        const commands = html(clipId, start, duration, MOTION_TRACK + index, graphic, css,
+          { w: layer.width, h: layer.height, x: first.x, y: first.y });
+        Object.assign(commands[0].patch, { scale: first.scale, opacity: first.opacity });
+        for (const prop of ['x', 'y', 'scale', 'opacity']) {
+          if (layer.points.every(point => point[prop] === first[prop])) continue;
+          for (const point of layer.points) commands.push({
+            op: 'addKeyframe', clipId, prop, time: round(point.t * duration), value: point[prop], easing: 'linear',
+          });
+        }
+        return commands;
+      });
     case 'diagram': {
       const svg = sanitizeSvg(v.svg);
       if (!svg) return [];

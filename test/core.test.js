@@ -115,6 +115,22 @@ test('alignParts snaps boundaries to pauses between words', () => {
   assert.ok(out[1].cutBefore > 1.0 && out[1].cutBefore < 1.8);
 });
 
+test('Call it opens on a prediction and reveals the outcome before the explanation', () => {
+  const puzzle = sanitizeLesson(SAMPLES.prediction, 'physics');
+  for (const narrated of [true, false]) {
+    const parts = narrationParts(puzzle, { withAnswer: false });
+    const voice = narrated ? { src: 'https://x/v.mp3', duration: 20, parts: alignParts(parts, 20, []).parts } : null;
+    const { commands, segments, quiz } = composeLesson(puzzle, { voice });
+    assert.deepEqual(segments.map(s => s.kind), ['quiz', 'reveal', 'beat', 'beat']);
+    assert.equal(quiz.prediction, true);
+    assert.equal(quiz.reveal, segments[1].start);
+    const result = commands.find(c => c.clipId === 'optOk');
+    assert.equal(result.start, quiz.reveal);
+    assert.equal(result.text, puzzle.quiz.options[puzzle.quiz.answerIndex]);
+    assert.ok(Math.abs(segments[2].start - quiz.reveal - 3) < 0.05);
+  }
+});
+
 test('every format composes cleanly, silent and narrated, with its own skin', () => {
   const presets = new Set();
   for (const id of FORMAT_IDS) {
@@ -223,4 +239,44 @@ test('catalog matching handles degree names and levels', () => {
   assert.equal(matchProgram('LLB Law (Hons)', 'university').id, 'uni-law');
   assert.equal(matchProgram('Underwater basket weaving', 'university'), null);
   for (const p of CATALOG) assert.ok(p.units.length >= 6 && p.units.every((u) => u.title && u.topic));
+});
+
+test('motion demonstrations compose without stock and keep independent objects on the narration timeline', async () => {
+  const { resolveLessonMedia } = await import('../server/video/media.js');
+  const lesson = sanitizeLesson(SAMPLES.prediction, 'physics');
+  const assets = await resolveLessonMedia(lesson, 'train');
+  assert.deepEqual(assets, { ambient: null, beatMedia: [null, null], itemMedia: [] });
+  const parts = narrationParts(lesson);
+  for (const voice of [null, { src: 'https://x/v.mp3', duration: 24, parts: alignParts(parts, 24, []).parts }]) {
+    const { commands, segments } = composeLesson(lesson, { ...assets, voice });
+    const beats = segments.filter(s => s.kind === 'beat');
+    for (const beat of beats) {
+      const prefix = `vis${beat.index}layer`;
+      const layers = commands.filter(c => c.op === 'addHtmlElement' && c.clipId.startsWith(prefix));
+      assert.equal(new Set(layers.map(c => c.trackIndex)).size, 3);
+      const lastX = (i) => commands.filter(c => c.op === 'addKeyframe' && c.clipId === layers[i].clipId && c.prop === 'x').at(-1);
+      assert.ok(Math.abs(layers[0].start + lastX(2).time - beat.start - beat.duration) < 0.02);
+      assert.equal(lastX(2).value, 250);
+      assert.equal(lastX(1).value, beat.index === 0 ? 250 : 55);
+    }
+  }
+});
+
+test('rapid items can mix old stock queries, teaching cards and bounded custom motion', () => {
+  const raw = structuredClone(SAMPLES.rapid);
+  const layer = { shape: 'label', label: '<speed>', width: 180, height: 60, color: 'accent',
+    points: [{ t: 1, x: 9999, y: 0, scale: 1, opacity: 1 }, { t: 0, x: 0, y: 0, scale: 0.1, opacity: 0 }] };
+  raw.items[0].visual = { kind: 'motion', layers: [layer] };
+  raw.items[1].visual = { kind: 'motion', layers: [{ ...layer, shape: 'path', path: 'not a drawing' }] };
+  const lesson = sanitizeLesson(raw, 'physics');
+  assert.equal(lesson.items[1].visual.kind, 'definition');
+  assert.equal(typeof lesson.items[2].visual, 'string');
+  const { commands } = composeLesson(lesson);
+  const element = commands.find(c => c.clipId === 'itemVis0layer0');
+  assert.match(element.html, /&lt;speed&gt;/);
+  assert.equal(element.patch.opacity, 0);
+  const keys = commands.filter(c => c.op === 'addKeyframe' && c.clipId === element.clipId);
+  assert.equal(keys.findLast(c => c.prop === 'x').value, 370);
+  assert.equal(keys.findLast(c => c.prop === 'scale').value, 1);
+  assert.ok(commands.some(c => c.clipId === 'itemVis1' && c.op === 'addHtmlElement'));
 });

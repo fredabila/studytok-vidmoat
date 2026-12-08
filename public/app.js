@@ -35,12 +35,12 @@ const store = {
 };
 
 // ============================================================================ utilities
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   const res = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
+    credentials: 'same-origin', signal,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith('/api/me') && path !== '/api/profile') sessionLost();
@@ -305,8 +305,13 @@ function goTo(index, { animate = true } = {}) {
 }
 
 function wireGestures() {
+  window.addEventListener('pagehide', () => {
+    feed.items[feed.active]?.watch?.leave('pagehide');
+    flush(true);
+  });
   const f = feedEl();
   let start = null;
+  let dragFrame = 0;
   let lastTap = 0;
   let tapTimer = null;
 
@@ -327,7 +332,10 @@ function wireGestures() {
     const atEnd = feed.active >= feed.items.length && dy < 0;
     if (atTop || atEnd) dy *= 0.3; // rubber band
     start.dy = dy;
-    setOffset(dy, false);
+    if (!dragFrame) dragFrame = requestAnimationFrame(() => {
+      dragFrame = 0;
+      if (start?.moved) setOffset(start.dy, false);
+    });
   });
   const end = (e) => {
     if (!start || e.pointerId !== start.id) return;
@@ -392,7 +400,7 @@ function wireGestures() {
 // ============================================================================ feed: slides
 function addSlide(data, { at } = {}) {
   const node = $('#slide-tpl').content.firstElementChild.cloneNode(true);
-  const item = { data, el: node, player: null, polling: false, viewSent: false, completed: false, watched: 0, lastTime: 0, answered: false, watch: null, shownAt: 0 };
+  const item = { data, el: node, player: null, polling: false, viewSent: false, completed: false, answered: false, watch: null, shownAt: 0 };
   ensureEndSlide();
   track('impression', { videoId: data.id, slot: at ?? feed.items.length, nth: nthVideo, status: data.status, format: data.format?.id });
   if (at == null || at >= feed.items.length) { feed.items.push(item); trackEl().insertBefore(node, feed.endEl); }
@@ -422,6 +430,7 @@ function renderSlide(item) {
   node.style.setProperty('--accent', d.topic.accent);
   node.dataset.status = d.status;
   node.dataset.id = d.id;
+  $('.making-note', node).textContent = d.status === 'ready' ? 'Loading video…' : 'Your lesson is being made.';
   $('.making-topic', node).textContent = unitLabel(d);
   $('.making-hook', node).textContent = d.status === 'failed' ? "This one didn't work out. Swipe for the next lesson." : d.hook || '';
   const stage = d.status === 'ready' ? 3 : d.title ? 1 : 0;
@@ -448,12 +457,16 @@ async function poll(item) {
   let delay = 1500;
   while (item.data.status === 'generating') {
     await sleep(delay);
+    if (!item.el.isConnected) return;
     delay = Math.min(delay * 1.2, 4000);
     try {
-      const { item: fresh } = await api('GET', `/api/videos/${item.data.id}`);
+      const { item: fresh } = await api('GET', `/api/videos/${item.data.id}?documents=none`);
       item.data = { ...fresh, why: item.data.why, position: item.data.position };
       renderSlide(item);
-    } catch { /* transient: keep polling */ }
+    } catch (err) {
+      if (err.status === 401 || !item.el.isConnected) return;
+      if (err.status === 404) { item.data.status = 'failed'; renderSlide(item); }
+    }
   }
   item.polling = false;
   if (feed.items[feed.active] === item && item.shownAt) track('gen_wait', { videoId: item.data.id, ms: Date.now() - item.shownAt, outcome: item.data.status === 'ready' ? 'ready' : 'failed' });
@@ -479,43 +492,80 @@ function preferReady() {
 function mountPlayer(item) {
   if (item.player || item.data.status !== 'ready') return;
   const duration = item.data.duration || 0;
-  item.player = new VidmoatPlayer($('.player-host', item.el), cfg.playerOrigin, {
+  renderSlide(item);
+  const retry = $('.retry-player', item.el);
+  retry.hidden = true;
+  const controller = new AbortController();
+  item.documentRequest = controller;
+  function failed(msg) {
+    if (controller.signal.aborted) return;
+    unmountPlayer(item);
+    item.el.dataset.status = 'failed';
+    $('.making-hook', item.el).textContent = msg;
+    retry.hidden = false;
+    sendEvent(item.data.id, 'player_error', { msg: String(msg).slice(0, 80) });
+  }
+  const mountedAt = performance.now();
+  retry.onclick = () => { sendEvent(item.data.id, 'playback_retry'); mountPlayer(item); };
+  const player = new VidmoatPlayer($('.player-host', item.el), cfg.playerOrigin, {
     onLoaded: () => {
       item.el.dataset.loaded = 'true';
-      if (feed.items[feed.active] === item && !feed.paused && view === 'feed') item.player.play();
+      sendEvent(item.data.id, 'playback_ready', { ms: Math.round(performance.now() - mountedAt), active: feed.items[feed.active] === item });
     },
     onState: ({ time, playing }) => onState(item, time, playing, duration),
-    onError: (msg) => { item.el.dataset.status = 'failed'; $('.making-hook', item.el).textContent = msg; sendEvent(item.data.id, 'player_error', { msg: String(msg).slice(0, 80) }); },
+    onError: failed,
   });
-  item.player.load(item.data.document, 0);
+  item.player = player;
+  if (shouldPlay(item)) player.play();
+  if (item.data.document) player.load(item.data.document);
+  else api('GET', `/api/videos/${item.data.id}/document`, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]))
+    .then(({ document }) => { if (!controller.signal.aborted) player.load(document); })
+    .catch(() => failed('The video could not be loaded.'));
 }
 function unmountPlayer(item) {
+  item.documentRequest?.abort();
+  item.documentRequest = null;
   if (!item.player) return;
   item.player.destroy();
   item.player = null;
+  delete item.data.document;
   delete item.el.dataset.loaded;
+}
+function shouldPlay(item) {
+  return feed.items[feed.active] === item && view === 'feed' && !feed.paused && !item.held && !document.hidden && $('#sheet').hidden;
 }
 function syncPlayers() {
   feed.items.forEach((item, i) => {
-    if (feed.active >= 0 && Math.abs(i - feed.active) <= 1) mountPlayer(item); else unmountPlayer(item);
+    if (feed.active >= 0 && Math.abs(i - feed.active) <= 1) {
+      if ($('.retry-player', item.el).hidden) mountPlayer(item);
+    } else unmountPlayer(item);
     if (!item.player) return;
-    if (i === feed.active && !feed.paused && view === 'feed' && !item.held) item.player.play(); else item.player.pause();
+    if (shouldPlay(item)) item.player.play(); else item.player.pause();
   });
 }
 function onState(item, time, playing, duration) {
   const isActive = feed.items[feed.active] === item;
-  if (playing && isActive && time > item.lastTime) item.watched += Math.min(time - item.lastTime, 0.5);
-  item.lastTime = time;
+  if (item.data.quiz?.prediction && item.answered && time < item.data.quiz.from) {
+    item.answered = false;
+    const box = $('.quiz', item.el);
+    $('.quiz-options', box).replaceChildren();
+    $('.quiz-feedback', box).textContent = '';
+  }
   if (isActive) {
     item.watch ||= new WatchTracker(item.data.id, { duration, scenes: item.data.scenes || [] });
     item.watch.tick(time, playing);
+    if (!item.viewSent && item.watch.watched >= 1) {
+      item.viewSent = true;
+      nthVideo++;
+      sendEvent(item.data.id, 'view', { nth: nthVideo, format: item.data.format?.id, source: item.source || 'feed' });
+    }
   }
   $('.bar', item.el).style.transform = `scaleX(${duration ? Math.min(1, time / duration) : 0})`;
-  updateQuiz(item, time);
+  if (isActive && view === 'feed') updateQuiz(item, time);
   // Hold at the end of the question until the viewer answers (or skips): the answer is never
   // spoken before they have had the chance to try.
   const q = item.data.quiz;
-  if (q?.hold != null && isActive && !item.answered && !item.held && time >= q.hold && time < q.reveal) {
+  if (q?.hold != null && !q.prediction && isActive && !item.answered && !item.held && time >= q.hold && time < q.reveal) {
     item.held = true;
     item.heldAt = Date.now();
     if (item.watch) item.watch.pauseBy = 'quiz';
@@ -527,9 +577,8 @@ function onState(item, time, playing, duration) {
   }
   if (duration && time >= duration - 0.15 && isActive) {
     if (!item.completed) { item.completed = true; sendEvent(item.data.id, 'complete'); }
-    item.lastTime = 0;
     item.player.seek(0);
-    if (!feed.paused) item.player.play();
+    if (shouldPlay(item)) item.player.play();
   }
   if (!isActive && playing) item.player.pause();
 }
@@ -539,7 +588,7 @@ function togglePause() {
   if (!item?.player) return;
   feed.paused = !feed.paused;
   if (item.watch && feed.paused) item.watch.pauseBy = 'tap';
-  feed.paused ? item.player.pause() : item.player.play();
+  if (shouldPlay(item)) item.player.play(); else item.player.pause();
   item.el.dataset.paused = String(feed.paused);
 }
 
@@ -571,12 +620,16 @@ function updateQuiz(item, time) {
   if (!q || q.from == null || q.reveal == null) { box.hidden = true; return; }
   const open = time >= q.from && time < q.reveal + (item.answered ? 2.5 : 0);
   if (open && box.hidden) {
+    if (q.prediction) {
+      box.dataset.prediction = 'true';
+      $('.quiz-label', box).textContent = 'Your call';
+    }
     box.hidden = false;
     box.dataset.held = 'false';
     if (!item.quizShownAt) { item.quizShownAt = Date.now(); sendEvent(item.data.id, 'quiz_shown', { t: +time.toFixed(1) }); }
     if (!$('.quiz-options', box).childElementCount) {
       $('.quiz-options', box).replaceChildren(...q.options.map((opt, i) =>
-        el('button', { type: 'button', class: 'quiz-opt', onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), opt)));
+        el('button', { type: 'button', class: 'quiz-opt', 'aria-label': `${'ABC'[i]}. ${opt}`, onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), q.prediction ? '' : opt)));
       $('.quiz-skip', box).onclick = () => { sendEvent(item.data.id, 'quiz_skip', { ms: Date.now() - (item.heldAt || item.quizShownAt || Date.now()) }); release(item); };
     }
   }
@@ -596,12 +649,20 @@ function answer(item, i) {
   item.answered = true;
   const q = item.data.quiz;
   const correct = i === q.answerIndex;
+  if (q.prediction) {
+    sendEvent(item.data.id, 'prediction_pick', { choice: i });
+    item.player?.seek(q.reveal);
+  }
   const box = $('.quiz', item.el);
   $$('.quiz-opt', box).forEach((b, k) => {
     b.disabled = true;
     b.classList.toggle('right', k === q.answerIndex);
     b.classList.toggle('wrong', k === i && !correct);
   });
+  if (q.prediction) {
+    $('.quiz-feedback', box).textContent = correct ? 'Called it!' : `It’s ${'ABC'[q.answerIndex]}!`;
+    return;
+  }
   $('.quiz-feedback', box).textContent = correct ? 'Correct! 🎉' : `Not quite: it's ${'ABC'[q.answerIndex]}. We'll bring this back for review.`;
   sendEvent(item.data.id, 'quiz_answer', { correct, choice: i, ms: Date.now() - (item.heldAt || item.quizShownAt || Date.now()) });
   setTimeout(() => release(item), 700);
@@ -622,6 +683,11 @@ function openWhy(item) {
   if (v.formatAffinity >= 0.6) reasons.push(['🎬', `You tend to watch ${d.format?.name || 'this kind of'} videos through, so this one is a ${d.format?.name || 'match'}.`]);
   else if (v.diversity < 1) reasons.push(['🎬', `A ${d.format?.name || 'different'} video, to change the pace from the last one.`]);
   else if (d.format?.name) reasons.push(['🎬', `Format: ${d.format.name}. The feed rotates formats so it never feels the same.`]);
+  if (w.teaching === 'worked' && d.teaching === 'worked') reasons.push(['🧩', 'Recent answers on this unit prompted a guided example.']);
+  if (w.teaching === 'transfer' && d.teaching === 'transfer') reasons.push(['🧠', 'Recent answers on this unit prompted a challenge in a new situation.']);
+  if (v.lengthFit > 1.05) reasons.push(['⏱️', 'You tend to watch more of lessons around this length.']);
+  if (v.participationFit > 1.025) reasons.push(['🎯', 'You often make a prediction when a lesson invites you to guess.']);
+  if (v.recallFit > 1.05) reasons.push(['💡', 'You have answered more checks correctly after lessons in this format.']);
   if (v.quality >= 0.6) reasons.push(['⭐', 'Other students watched this one to the end.']);
   if (v.fatigue > 1.05) reasons.push(['☕', "You've watched a lot this session, so here is something lighter."]);
   if (v.difficulty < 1) reasons.push(['🧩', 'A gentler format after a couple of tricky questions.']);
@@ -645,7 +711,8 @@ async function closeSheet() {
   const cb = sheetOnClose;
   sheetOnClose = null;
   if (cb) await cb();
-  if (view === 'feed' && !feed.paused) feed.items[feed.active]?.player?.play();
+  const item = feed.items[feed.active];
+  if (item && shouldPlay(item)) item.player?.play();
 }
 
 // ---------------------------------------------------------------------------- activation & paging
@@ -662,15 +729,11 @@ function activate(index) {
   feed.paused = false;
   const item = feed.items[index];
   if (item) {
-    item.watched = 0; item.lastTime = 0; item.completed = false;
+    item.completed = false;
     item.shownAt = Date.now();
     if (dir === 'prev' && item.viewSent) sendEvent(item.data.id, 'rewatch');
     if (item.player?.loaded) item.player.seek(0);
     if (view === 'feed') history.replaceState(null, '', `#v=${item.data.id}`);
-    clearTimeout(activate.viewTimer);
-    activate.viewTimer = setTimeout(() => {
-      if (feed.items[feed.active] === item && !item.viewSent && item.data.status === 'ready') { item.viewSent = true; nthVideo++; sendEvent(item.data.id, 'view', { nth: nthVideo, format: item.data.format?.id, source: item.source || 'feed' }); }
-    }, 1000);
     if (index > 0) { $('#swipe-hint').hidden = true; store.set('st_swiped', '1'); }
   }
   preferReady();
@@ -685,10 +748,11 @@ async function loadMore(count = 3) {
     const wasOnEnd = feed.active === before;
     if (wasOnEnd && before > 0) track('end_reached');
     const t0 = Date.now();
-    const { items } = await api('GET', `/api/feed?count=${count}`);
+    const documents = before === 0 ? 'first' : 'none';
+    const { items } = await api('GET', `/api/feed?count=${count}&documents=${documents}`);
     track('load_more', { count: items.length, ms: Date.now() - t0, ready: items.filter((d) => d.status === 'ready').length, generating: items.filter((d) => d.status === 'generating').length });
     items.filter((d) => !feed.items.some((it) => it.data.id === d.id)).forEach((d) => addSlide(d));
-    if (wasOnEnd && feed.items.length > before) { feed.active = -1; activate(before); }
+    if ((wasOnEnd || feed.active < 0) && feed.items.length > before) { feed.active = -1; activate(before); }
     layout(false);
     preferReady();
     syncPlayers();
@@ -801,7 +865,7 @@ async function openTune() {
 }
 
 async function restartFeed() {
-  feed.items.splice(0).forEach((it) => { it.player?.destroy(); it.el.remove(); });
+  feed.items.splice(0).forEach((it) => { unmountPlayer(it); it.el.remove(); });
   feed.active = -1;
   showView('feed');
   await loadMore(3);
@@ -963,7 +1027,7 @@ async function editStudies() {
   const user = await api('GET', '/api/me').then((r) => r.user, (err) => { if (err.status === 401) sessionLost(); throw err; });
   await runOnboarding(user);
   toast('Saved. New lessons will follow your updated course.');
-  feed.items.splice(0).forEach((it) => { it.player?.destroy(); it.el.remove(); });
+  feed.items.splice(0).forEach((it) => { unmountPlayer(it); it.el.remove(); });
   feed.active = -1;
   showView('feed');
   await loadMore(3);
@@ -987,7 +1051,7 @@ function wireChrome() {
   document.addEventListener('visibilitychange', () => {
     const item = feed.items[feed.active];
     if (!item?.player) return;
-    if (document.hidden) item.player.pause(); else if (!feed.paused && view === 'feed') item.player.play();
+    if (document.hidden) item.player.pause(); else if (shouldPlay(item)) item.player.play();
   });
 }
 

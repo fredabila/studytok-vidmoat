@@ -10,7 +10,10 @@ const searchCache = new Map(); // `${type}:${query}` -> results (in-memory, per 
 
 async function search(query, type) {
   const key = `${type}:${query.toLowerCase()}`;
-  if (!searchCache.has(key)) searchCache.set(key, searchStock(query, type, 12).catch(() => []));
+  if (!searchCache.has(key)) searchCache.set(key, searchStock(query, type, 12).catch(() => {
+    searchCache.delete(key);
+    return [];
+  }));
   return searchCache.get(key);
 }
 
@@ -87,11 +90,12 @@ async function resolveOne(attempts, used) {
     if (!query) continue;
     const candidates = rank(await search(query, type), used, query, opts);
     for (const c of candidates.slice(0, 3)) {
+      if (used.has(c.downloadUrl)) continue;
+      used.add(c.downloadUrl);
       try {
-        const m = await importOnce(c);
-        used.add(c.downloadUrl);
-        return m;
+        return await importOnce(c);
       } catch (err) {
+        used.delete(c.downloadUrl);
         console.warn(`[media] import failed for "${query}": ${err.code || err.message}`);
       }
     }
@@ -119,20 +123,22 @@ export async function resolveBroll(queries, fallbackQuery) {
 export async function resolveLessonMedia(lesson, fallbackQuery) {
   const used = new Set();
   const SHARP = { maxScale: 2 }; // portrait 720p, landscape 1080p or better
-  const beatJobs = lesson.beats.map((b) => {
-    const v = b.visual || {};
+  function mediaAttempts(v) {
+    if (!v) return null;
     if (v.kind === 'photo') return [[v.query, 'image', { preferCommons: true }], [v.query, 'video', SHARP], [v.query, 'video']];
     if (v.kind === 'footage') return [[v.query, 'video', SHARP], [v.query, 'image'], [v.query, 'video']];
     return null;
-  });
+  }
+  const beatJobs = lesson.beats.map(b => mediaAttempts(b.visual));
   // Ambient: sharp video when the library has one, otherwise a high-resolution photo with a slow
   // push-in beats an upscaled 720p clip behind the cards.
   // Rapid-fire items each get their own full-bleed footage.
-  const itemJobs = (lesson.items || []).map((it) => [[it.visual, 'video', SHARP], [it.visual, 'image'], [it.visual, 'video']]);
+  const itemJobs = (lesson.items || []).map(it => mediaAttempts(typeof it.visual === 'string'
+    ? { kind: 'footage', query: it.visual } : it.visual));
   const [ambient, ...rest] = await Promise.all([
-    resolveOne([[lesson.ambient, 'video', SHARP], [lesson.ambient, 'image'], [fallbackQuery, 'video', SHARP], [fallbackQuery, 'image'], [lesson.ambient, 'video']], used),
+    lesson.ambient === 'none' ? null : resolveOne([[lesson.ambient, 'video', SHARP], [lesson.ambient, 'image'], [fallbackQuery, 'video', SHARP], [fallbackQuery, 'image'], [lesson.ambient, 'video']], used),
     ...beatJobs.map((attempts) => (attempts ? resolveOne([...attempts, [fallbackQuery, 'video']], used) : null)),
-    ...itemJobs.map((attempts) => resolveOne([...attempts, [fallbackQuery, 'video']], used)),
+    ...itemJobs.map((attempts) => attempts ? resolveOne([...attempts, [fallbackQuery, 'video']], used) : null),
   ]);
   return { ambient, beatMedia: rest.slice(0, beatJobs.length), itemMedia: rest.slice(beatJobs.length) };
 }

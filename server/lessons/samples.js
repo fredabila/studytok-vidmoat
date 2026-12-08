@@ -2,9 +2,12 @@
 // by `npm run preview -- --format=<id>` to check each format's look against real Vidmoat frames
 // without spending Claude tokens.
 
+import { BANK } from './bank.js';
+
 const quiz = { question: 'What happens to an object with zero net force acting on it?', options: ['It slows to a stop', 'It keeps its velocity', 'It speeds up'], answerIndex: 1, explanation: 'No net force means no change in velocity.' };
 
 export const SAMPLES = {
+  prediction: BANK.physics.find((lesson) => lesson.format === 'prediction'),
   explain: {
     format: 'explain', subtopic: 'Newton’s first law', title: 'Why a ball keeps rolling', hook: 'Objects don’t want to stop', hookTerm: 'stop',
     ambient: 'rolling ball floor',
