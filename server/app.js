@@ -43,6 +43,7 @@ import { fillSearchGaps } from './feed/gaps.js';
 import * as discover from './feed/discover.js';
 import { noteProfileVisit } from './feed/index.js';
 import { capabilitiesOf, requireCap } from './core/safety.js';
+import { chat } from './feed/chat.js';
 import { askAboutLesson } from './feed/ask.js';
 import * as comments from './feed/comments.js';
 import { examPlan, mockExam } from './feed/exam.js';
@@ -660,6 +661,15 @@ async function route(req, res, url) {
     waitUntil(syncUser(userId, { event: scope === 'everything' ? 'reset everything' : 'reset feed', force: true }));
     if (scope === 'feed') waitUntil(prefetch(userId).then((pending) => Promise.allSettled(pending)).catch(() => {}));
     return send(res, 200, { ok: true, scope });
+  }
+
+  if (key === 'POST /api/tutor') {
+    try {
+      return send(res, 200, await chat(userId, await readJson(req, 24 * 1024)));
+    } catch (err) {
+      if (err.status) return send(res, err.status, { error: err.message });
+      throw err;
+    }
   }
 
   if (key === 'GET /api/feed') {

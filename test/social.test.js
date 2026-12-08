@@ -240,3 +240,14 @@ test('streak days count learning, not opening the app: a view alone does not, fi
   assert.equal(s.days[day(now)], 1);
   assert.equal(streakOf(s, now), 1);
 });
+
+test('Quill accepts short quiz replies in context and requires a student session', async () => {
+  const ask = (q, history = []) => call('POST', '/api/tutor', { cookie: teen.id, body: { q, videoId: video.id, history } });
+  assert.equal((await call('POST', '/api/tutor', { body: { q: 'Quiz me' } })).status, 401);
+  const first = await ask('Quiz me');
+  assert.equal(first.status, 200);
+  assert.ok(first.json().answer.includes(lesson.quiz.question));
+  const reply = await ask('B', [{ role: 'assistant', text: first.json().answer }]);
+  assert.equal(reply.status, 200);
+  assert.ok(reply.json().answer.includes(lesson.quiz.explanation));
+});

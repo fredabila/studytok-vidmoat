@@ -289,3 +289,18 @@ test('keyTerms: beat terms, item titles, card answers and the quiz answer, clean
   const pub = await publicVideo({ id: 'x', status: 'generating', topic: 'biology', lesson: { beats: [{ keyTerm: 'Osmosis' }] } }, null, {});
   assert.deepEqual(pub.terms, [], 'terms only when ready');
 });
+
+test('Quill recommends playable feed picks without consuming them and excludes earlier suggestions', async () => {
+  const { chat } = await import('../server/feed/chat.js');
+  const user = await saveProfile(null, { profile, programKeys: ['cat:hs-biology'], units: bio.units.map(u => u.id) });
+  const first = await chat(user.id, { q: 'Recommend a video' });
+  assert.equal(first.videos.length, 3);
+  const ids = first.videos.map(v => v.id);
+  assert.ok((await Promise.all(ids.map(db.getVideo))).every(v => v.status === 'ready'));
+  const second = await chat(user.id, { q: 'What should I watch?', shown: ids });
+  assert.ok(second.videos.length);
+  assert.ok(second.videos.every(v => !ids.includes(v.id)));
+  assert.deepEqual(await getProgress(user.id), {});
+  assert.equal(await db.countSet(user.id, 'served'), 0);
+  assert.equal(await db.countSet(user.id, 'seen'), 0);
+});

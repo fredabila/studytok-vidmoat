@@ -6,6 +6,7 @@
 //  - Library (course progress, saved, history) and Profile (Sign in with Vidmoat, install).
 //  - PWA: service worker + install prompt.
 
+import { openTutor } from './tutor.js';
 import { VidmoatPlayer } from './player.js';
 import { retimeClips, SPEEDS } from './retime.js';
 import { haptic, pushLayer, dragToDismiss, setStatusBar, setBadge, standalone } from './native.js';
@@ -616,7 +617,7 @@ function wireGestures() {
     if ($('#app').hidden || view !== 'feed' || e.target.closest('input, textarea') || !$('#sheet').hidden || talkOpen) return;
     if (['ArrowDown', 'PageDown', 'j'].includes(e.key)) { e.preventDefault(); go(1); }
     if (['ArrowUp', 'PageUp', 'k'].includes(e.key)) { e.preventDefault(); go(-1); }
-    if (e.key === ' ') { e.preventDefault(); togglePause(); }
+    if (e.key === ' ' && !e.target.closest('button, a')) { e.preventDefault(); togglePause(); }
     if (e.key === 'l') toggleFlag(feed.items[feed.active], 'liked', 'like', 'unlike');
   });
 }
@@ -1824,14 +1825,14 @@ async function loadMore(count = 3) {
 }
 
 /** Opens a specific video (from the Library or a shared link) right after the current one. */
-async function openVideo(id) {
+async function openVideo(id, source = 'library') {
   const existing = feed.items.findIndex((it) => it.data.id === id);
   showView('feed');
   if (existing >= 0) { goTo(existing); return; }
   try {
     const { item } = await api('GET', `/api/videos/${id}`);
     const at = feed.active < 0 ? 0 : feed.active + 1;
-    addSlide(item, { at }).source = 'library';
+    addSlide(item, { at }).source = source;
     layout(false);
     goTo(at);
   } catch {
@@ -2817,6 +2818,10 @@ async function editStudies() {
 }
 
 function wireChrome() {
+  $('#open-quill').onclick = () => {
+    const active = feed.items[feed.active]?.data;
+    openTutor({ lesson: active?.status === 'ready' ? active : null, api, el, openSheet, closeSheet, openVideo, sendEvent });
+  };
   $$('.tabbtn').forEach((t) => { t.onclick = () => { if (view !== t.dataset.tab) haptic('tap'); showView(t.dataset.tab); }; });
   const tabs = $$('.segmented [data-seg]');
   tabs.forEach((b, i) => {
@@ -3184,6 +3189,7 @@ function openMore(item) {
   const row = (icon, title, sub, act) => el('button', { type: 'button', class: 'set-row', onclick: async () => { await closeSheet(); act(); } },
     el('span', { class: 'set-ic', 'aria-hidden': 'true' }, icon), el('span', { class: 'set-text' }, el('strong', {}, title), sub ? el('small', {}, sub) : null));
   const rows = [
+    matchMedia('(max-width: 899px)').matches ? row('↗', 'Share lesson', '', () => shareLesson(item)) : null,
     d.channel ? row(d.topic?.emoji || '📚', d.channel.name || 'Course', `@${d.channel.handle}`, () => openChannel(d.channel.handle, { source: 'more' })) : null,
     d.status === 'ready' ? row('🤔', "I'm confused", 'Pick the part that lost you, or ask the tutor', () => openAsk(item)) : null,
     d.status === 'ready' && d.notes ? row('🗂️', 'Create study materials', 'Flashcards, practice questions, notes', () => openStudy(item)) : null,

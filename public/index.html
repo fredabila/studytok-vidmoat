@@ -36,6 +36,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
   <link rel="stylesheet" href="/design.css">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/feed.css">
 </head>
 <body>
   <!-- ================================================================ Landing -->
@@ -233,18 +234,8 @@
     <!-- Feed -->
     <section class="view view-feed" data-view="feed" aria-label="For You">
       <header class="feed-head">
-        <svg class="wordmark" viewBox="0 0 166 30" width="166" height="30" role="img" aria-label="StudyGraph">
-          <defs>
-            <linearGradient id="wm-trace" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="132" y2="0">
-              <stop offset="0" stop-color="#ffd93d" stop-opacity="0"/><stop offset=".45" stop-color="#ffd93d"/><stop offset=".55" stop-color="#fff7c2"/><stop offset="1" stop-color="#ffd93d" stop-opacity="0"/>
-            </linearGradient>
-          </defs>
-          <text class="wm-fill" x="0" y="23">StudyGraph</text>
-          <text class="wm-trace" x="0" y="23">StudyGraph</text>
-          <text class="wm-trace wm-trace-2" x="0" y="23">StudyGraph</text>
-        </svg>
-        <span class="feed-title">For You</span>
-        <span class="feed-head-spacer"><button type="button" id="goal-pill" class="goal-pill" hidden aria-label="Today's goal"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" class="gp-track"/><circle cx="10" cy="10" r="7.5" class="gp-fill" pathLength="100"/></svg><span class="gp-n">0/3</span></button><button type="button" class="refresh-btn light" data-refresh="feed" aria-label="Refresh feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></span>
+        <span class="feed-heading"><img src="/icon.svg" width="27" height="27" alt=""><span class="feed-title">For You</span></span>
+        <span class="feed-head-spacer"><button type="button" id="open-quill" aria-haspopup="dialog"><img src="/icons/quill.png" alt="" width="28" height="28">Ask Quill</button><button type="button" id="goal-pill" class="goal-pill" hidden aria-label="Today's goal"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" class="gp-track"/><circle cx="10" cy="10" r="7.5" class="gp-fill" pathLength="100"/></svg><span class="gp-n">0/3</span></button><button type="button" class="refresh-btn light" data-refresh="feed" aria-label="Refresh feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></span>
       </header>
       <div id="feed" class="feed" tabindex="0" aria-roledescription="carousel" aria-label="Video feed">
         <div id="track" class="track"></div>
