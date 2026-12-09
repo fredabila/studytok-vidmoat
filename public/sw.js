@@ -3,9 +3,9 @@
 //   every open gets the HTML, JS and CSS of the same deploy (stale-while-revalidate served the
 //   previous deploy's CSS under the new HTML for one open, which broke layouts after releases).
 // - /api/*, the Vidmoat player and media: never cached (always live).
-const VERSION = 'studygraph-v57';
+const VERSION = 'studygraph-v58';
 const SHELL = ['/', '/index.html', '/app.js', '/player.js', '/retime.js', '/native.js', '/telemetry.js', '/sensors.js', '/share.js', '/push.js', '/design.css', '/styles.css', '/manifest.webmanifest', '/icon.svg',
-  '/landing.js', '/icons/quill.png', '/tutor.js', '/feed.css', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/icons/favicon-32.png'];
+  '/landing.js', '/icons/quill.png', '/tutor.js', '/feed.css', '/desktop.css', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/icons/favicon-32.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
