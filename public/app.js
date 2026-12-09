@@ -679,6 +679,7 @@ function addSlide(data, { at } = {}) {
   $('.save', node).onclick = () => toggleFlag(item, 'saved', 'save', 'unsave');
   $('.share', node).onclick = () => shareLesson(item);
   wireChannelChip(item);
+  $('.lesson-notes-link', node).onclick = () => openNotes(item);
   $('.more', node).onclick = () => openMore(item);
   // Comments are for adults only (server/core/safety.js): the button is not even shown to minors.
   $('.comments', node).onclick = () => openComments(item); // renderSlide shows it on ready lessons, for adults
@@ -1202,7 +1203,9 @@ function renderSlide(item) {
   const stage = d.status === 'ready' ? 3 : d.title ? 1 : 0;
   $$('.making-steps li', node).forEach((li, i) => { li.classList.toggle('done', i < stage); li.classList.toggle('on', i === stage && d.status === 'generating'); });
   $('.unit-text', node).textContent = unitLabel(d) + (d.subtopic ? ` · ${d.subtopic}` : '');
-  $('.title', node).textContent = d.title || '';
+  $('.title', node).textContent = d.title || d.unit?.title || 'Preparing your lesson';
+  $('.lesson-objective', node).textContent = d.notes?.objective || d.hook || '';
+  $('.lesson-notes-link', node).hidden = !d.notes;
   renderChannelChip(item);
   // Social proof, only from real counts and only once it means something.
   const proof = $('.proof', node);
@@ -2299,7 +2302,7 @@ async function showLibrary() {
 // packs, popular searches, your recent ones), topic chips, courses picked for you, community
 // packs, and a grid of lessons outside your feed chosen by the algorithm. Tapping a tile plays
 // the grid from there as a feed. Search results have Top / Courses / Lessons / Packs tabs.
-const xp = { data: null, topic: '', at: 0, shown: 30, q: '', results: null, tab: 'top', packs: null, seq: 0 };
+const xp = { browse: 'lessons', data: null, topic: '', at: 0, shown: 30, q: '', results: null, tab: 'top', packs: null, seq: 0 };
 const RECENT_KEY = 'st_recent_searches';
 const recentSearches = () => { try { return JSON.parse(store.get(RECENT_KEY) || '[]').slice(0, 8); } catch { return []; } };
 const rememberSearch = (q) => store.set(RECENT_KEY, JSON.stringify([q, ...recentSearches().filter((x) => x !== q)].slice(0, 8)));
@@ -2309,25 +2312,31 @@ const regionName = (loc) => String(loc || '').split('-').map((w) => w[0]?.toUppe
 async function renderExplore({ fresh = false } = {}) {
   const list = $('#explore-list');
   $('section[data-view="explore"] .lib-clear').hidden = !$('#explore-search').value;
+  $('#explore-browse').hidden = Boolean(xp.q);
+  $('#pack-contribute').hidden = Boolean(xp.q) || xp.browse !== 'packs';
+  for (const b of $$('[data-browse]')) b.setAttribute('aria-pressed', String(b.dataset.browse === xp.browse));
+  $('#explore-filters').hidden = !xp.q && xp.browse !== 'lessons';
   if (xp.q) return renderSearchResults();
   const seq = ++xp.seq;
   if (fresh || !xp.data || xp.data.topic !== (xp.topic || null) || Date.now() - xp.at > 120000) {
     if (!xp.data) list.replaceChildren(el('div', { class: 'explore-empty' }, el('span', { class: 'spinner' })));
     try {
-      xp.data = await api('GET', `/api/explore${xp.topic ? `?topic=${encodeURIComponent(xp.topic)}` : ''}`);
+      const data = await api('GET', `/api/explore${xp.topic ? `?topic=${encodeURIComponent(xp.topic)}` : ''}`);
+      if (seq !== xp.seq || xp.q) return;
+      xp.data = data;
       xp.at = Date.now();
       xp.shown = 30;
-    } catch { list.replaceChildren(el('div', { class: 'explore-empty' }, "Couldn't load Explore. Pull to refresh.")); return; }
+    } catch { if (seq !== xp.seq) return; list.replaceChildren(el('div', { class: 'explore-empty' }, "Couldn't load Explore. Pull to refresh.")); return; }
   }
   if (seq !== xp.seq) return; // a newer render (chip, search) has taken over
   const d = xp.data;
   renderTopicChips(d.topics);
   const parts = [];
-  if (d.courses?.length) parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, 'Courses for you'),
-    el('div', { class: 'x-row' }, ...d.courses.map((c) => courseChip(c)))));
-  if (d.packs?.length) parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, 'Community packs'),
-    el('div', { class: 'x-row' }, ...d.packs.map((p) => packChip(p)))));
-  parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, xp.topic ? `${cfg.topics.find((t) => t.id === xp.topic)?.label || d.topics.find((t) => t.id === xp.topic)?.label || 'Lessons'}` : 'For you'),
+  if (xp.browse === 'courses') parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, 'Courses for you'),
+    d.courses?.length ? el('div', { class: 'browse-catalog' }, ...d.courses.map(courseChip)) : el('p', { class: 'muted' }, 'No suggested courses yet. Search for a subject above.')));
+  if (xp.browse === 'packs') parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, 'Community packs'),
+    d.packs?.length ? el('div', { class: 'browse-catalog' }, ...d.packs.map(packChip)) : el('p', { class: 'muted' }, 'No study packs available yet.')));
+  if (xp.browse === 'lessons') parts.push(el('section', { class: 'x-sec' }, el('h2', { class: 'x-h' }, xp.topic ? `${cfg.topics.find((t) => t.id === xp.topic)?.label || d.topics.find((t) => t.id === xp.topic)?.label || 'Lessons'}` : 'For you'),
     d.videos.length ? lessonGrid(d.videos.slice(0, xp.shown), { source: 'explore', all: d.videos })
       : el('div', { class: 'explore-empty' }, svgEl(mascot('think', 90)), el('b', {}, 'Nothing new here yet'), el('span', {}, "You've seen everything in this corner. Try another topic.")),
     d.videos.length > xp.shown ? el('button', { type: 'button', class: 'btn ghost x-more', onclick: () => { xp.shown += 30; renderExplore(); } }, 'Show more') : null));
@@ -2343,14 +2352,17 @@ function renderTopicChips(topics) {
   $('#explore-filters').replaceChildren(chip('', 'For you'), ...topics.map((t) => chip(t.id, `${t.emoji} ${t.label}`)));
 }
 
-/** A grid of lesson tiles; every 9th one is large. Tapping plays the grid from that tile. */
+/** A grid of lesson cards. Tapping plays the grid from that tile. */
 function lessonGrid(tiles, { source, all = tiles } = {}) {
   const fits = (t) => !t.loc || t.loc === localRegion();
-  return el('div', { class: 'x-grid' }, ...tiles.map((t, i) => el('button', { type: 'button', class: `x-tile${i % 9 === 4 ? ' big' : ''}`, 'aria-label': t.title, onclick: () => {
+  return el('div', { class: 'x-grid' }, ...tiles.map((t, i) => el('button', { type: 'button', class: 'x-tile', 'aria-label': t.title, onclick: () => {
     track('explore_tile_open', { id: t.id, pos: i, topic: t.topic || '', why: t.why || '' });
     queueLessons(all.slice(all.indexOf(t)).filter((x) => x === t || fits(x)).slice(0, 12), source);
   } },
-    t.poster ? el('img', { src: t.poster, alt: '', loading: 'lazy', decoding: 'async' }) : el('span', { class: 'x-tile-blank', style: `--accent:${cfg.topics.find((x) => x.id === t.topic)?.accent || '#ffd93d'}` }, cfg.topics.find((x) => x.id === t.topic)?.emoji || '📚'),
+    el('span', { class: 'discover-art', style: `--accent:${cfg.topics.find(x => x.id === t.topic)?.accent || '#f2d16f'}` },
+      el('span', { class: 'discover-symbol', 'aria-hidden': 'true' }, cfg.topics.find(x => x.id === t.topic)?.emoji || '▷'),
+      t.poster ? el('img', { src: t.poster, alt: '', loading: 'lazy', decoding: 'async', onerror: e => { e.currentTarget.hidden = true; } }) : null,
+      el('span', { class: 'discover-play', 'aria-hidden': 'true' }, '▶')),
     t.why ? el('span', { class: 'x-why' }, t.why) : null,
     el('span', { class: 'x-tile-meta' }, el('span', { class: 'x-tile-title' }, t.title || 'Lesson'),
       el('span', { class: 'x-tile-sub' }, [t.handle ? `@${t.handle}` : t.unit, t.duration ? minsOf(t.duration) : null].filter(Boolean).join(' · '))))));
@@ -2366,9 +2378,10 @@ function courseChip(c) {
     try { await setFollow(c.handle, !c.following, { source: 'explore' }); c.following = !c.following; btn.textContent = c.following ? 'Following' : 'Follow'; btn.className = `btn small ${c.following ? 'ghost' : 'primary'}`; } catch { toast("Couldn't change that."); }
     btn.disabled = false;
   };
-  return el('article', { class: 'x-course', style: `--accent:${c.topic?.accent || '#ffe580'}`, tabindex: '0', onclick: () => { track('explore_course_open', { handle: c.handle, where: 'row' }); openChannel(c.handle, { source: 'explore' }); } },
+  const open = () => { track('explore_course_open', { handle: c.handle, where: 'row' }); openChannel(c.handle, { source: 'explore' }); };
+  return el('article', { class: 'x-course', style: `--accent:${c.topic?.accent || '#ffe580'}` },
     el('div', { class: 'x-course-av', 'aria-hidden': 'true' }, face(c)),
-    el('strong', {}, c.name), el('small', {}, `@${c.handle}`),
+    el('button', { type: 'button', class: 'course-name', onclick: open }, c.name), el('small', {}, `@${c.handle}`),
     el('small', { class: 'x-course-n' }, `${fmtCount(c.lessons)} lessons · ${fmtCount(c.followers)} follower${c.followers === 1 ? '' : 's'}`),
     c.why ? el('small', { class: 'x-course-why' }, c.why) : null, btn);
 }
@@ -2434,7 +2447,7 @@ async function showSuggestions() {
   const rows = res.suggestions.map((s) => {
     const [icon, label, sub, act] = s.type === 'course' ? [s.emoji, s.name, `@${s.handle} · ${fmtCount(s.followers)} followers`, () => { openChannel(s.handle, { source: 'search' }); }]
       : s.type === 'lesson' ? ['▶', s.title, s.unit || 'Lesson', () => queueLessons([{ id: s.id }], 'search')]
-      : s.type === 'topic' ? [s.emoji, s.label, 'Topic', () => { $('#explore-search').value = ''; xp.q = ''; xp.topic = s.id; hideSuggestions(); renderExplore(); }]
+      : s.type === 'topic' ? [s.emoji, s.label, 'Topic', () => { $('#explore-search').value = ''; xp.q = ''; xp.browse = 'lessons'; xp.topic = s.id; hideSuggestions(); renderExplore(); }]
       : s.type === 'pack' ? ['📘', s.title, 'Community pack', () => openPack(s.slug)]
       : ['🔍', s.text, 'Popular search', () => submitSearch(s.text, 'suggest')];
     const iconEl = s.type === 'course' && s.avatar ? el('img', { src: s.avatar, alt: '', class: 'face-img' }) : icon;
@@ -2449,6 +2462,10 @@ const hideSuggestions = () => { clearTimeout(suggestTimer); suggestSeq++; $('#x-
 async function submitSearch(q, where = 'enter') {
   q = String(q || '').trim();
   if (q.length < 2) return;
+  const seq = ++xp.seq;
+  $('#explore-browse').hidden = true;
+  $('#pack-contribute').hidden = true;
+  $('#explore-filters').hidden = true;
   $('#explore-search').value = q;
   $('#explore-search').blur();
   hideSuggestions();
@@ -2456,9 +2473,13 @@ async function submitSearch(q, where = 'enter') {
   xp.q = q; xp.tab = 'top'; xp.results = null;
   $('section[data-view="explore"] .lib-clear').hidden = false;
   $('#explore-list').replaceChildren(el('div', { class: 'explore-empty' }, el('span', { class: 'spinner' })));
-  try { xp.results = await api('GET', `/api/search?q=${encodeURIComponent(q)}`); } catch { xp.results = { courses: [], lessons: [], packs: [] }; }
-  if (xp.q !== q) return;
-  const r = xp.results;
+  let result;
+  try { result = await api('GET', `/api/search?q=${encodeURIComponent(q)}`); } catch {
+    if (seq === xp.seq) $('#explore-list').replaceChildren(el('p', { role: 'status' }, 'Search could not load.'), el('button', { type: 'button', class: 'btn ghost', onclick: () => submitSearch(q, where) }, 'Retry search'));
+    return;
+  }
+  if (seq !== xp.seq || xp.q !== q) return;
+  const r = xp.results = result;
   track('search_submit', { q: q.slice(0, 60), results: r.courses.length + r.lessons.length + r.packs.length, where });
   renderSearchResults();
 }
@@ -2466,6 +2487,7 @@ async function submitSearch(q, where = 'enter') {
 function renderSearchResults() {
   const r = xp.results;
   if (!r) return;
+  $('#explore-filters').hidden = false;
   const tabs = [['top', 'Top'], ['courses', `Courses · ${r.courses.length}`], ['lessons', `Lessons · ${r.lessons.length}`], ['packs', `Packs · ${r.packs.length}`]];
   $('#explore-filters').replaceChildren(...tabs.map(([k, label]) => el('button', { type: 'button', class: 'x-chip', 'aria-pressed': String(xp.tab === k), onclick: () => { xp.tab = k; renderSearchResults(); } }, label)));
   const courses = (n) => r.courses.length ? el('div', { class: 'xch-list' }, ...r.courses.slice(0, n).map((c) => channelCard(c))) : null;
@@ -2477,7 +2499,8 @@ function renderSearchResults() {
     el('button', { type: 'button', class: 'btn primary small', onclick: async () => { if (await addCustomTopic(xp.q)) { clearSearch(); } } }, `Study "${xp.q.slice(0, 30)}"`))]
     : xp.tab === 'courses' ? [courses(50)] : xp.tab === 'lessons' ? [lessons(60)] : xp.tab === 'packs' ? [packs()]
       : [r.courses.length ? el('h2', { class: 'x-h' }, 'Courses') : null, courses(3), r.lessons.length ? el('h2', { class: 'x-h' }, 'Lessons') : null, lessons(12), r.packs.length ? el('h2', { class: 'x-h' }, 'Packs') : null, packs()];
-  $('#explore-list').replaceChildren(...body.filter(Boolean));
+  const visible = body.filter(Boolean);
+  $('#explore-list').replaceChildren(...(visible.length ? visible : [el('p', { class: 'explore-empty' }, `No ${xp.tab} match “${xp.q}”.`)]));
 }
 
 function clearSearch() {
@@ -2678,7 +2701,7 @@ function renderProfile() {
   if (stats?.watched >= 25) badges.push(sbadge('🎬 binge learner', { r: 1 }));
   if (me?.vidmoat) badges.push(sbadge(p.managedBy === 'guardian' ? '👪 set up by a guardian' : '✓ Vidmoat', { r: -1 }));
   $('#profile-card').className = 'hero';
-  if (me?.memberNo) badges.unshift(sbadge(`#${me.memberNo} member`, { hot: me.memberNo <= 100, r: -3 }));
+
   const shareMe = el('button', { type: 'button', class: 'btn ghost small', onclick: async () => {
     track('profile_share', {});
     try {
@@ -2694,8 +2717,7 @@ function renderProfile() {
     el('div', {}, el('h3', {}, me?.vidmoat?.name || 'Guest learner'), el('p', {}, [me?.memberNo ? `Member #${me.memberNo}` : null, lvl?.label, p.institution, p.age ? `age ${p.age}` : null].filter(Boolean).join(' · ') || 'Exploring'),
       el('div', { class: 'p-counts' },
         el('button', { type: 'button', class: 'p-count', onclick: openFollowing }, el('strong', {}, fmtCount((me?.following || []).length)), 'following'),
-        el('button', { type: 'button', class: 'p-count', onclick: () => { showView('library'); setTimeout(() => $('.segmented [data-seg="saved"]')?.click(), 300); } }, el('strong', {}, fmtCount(me?.liked || 0)), 'liked')),
-      el('div', { class: 'bubble' }, buddyLine(stats)),
+        el('span', { class: 'p-count' }, el('strong', {}, fmtCount(me?.liked || 0)), 'liked')),
       badges.length ? el('div', { class: 'badges' }, ...badges) : null,
       el('div', { class: 'badges' }, shareMe)),
     goalRing(stats));
@@ -2918,6 +2940,17 @@ function openLineup() {
   (grid.querySelector('[aria-current="true"]:enabled') || more).focus({ preventScroll: true });
 }
 function wireChrome() {
+  for (const button of $$('[data-browse]')) button.onclick = () => {
+    xp.browse = button.dataset.browse;
+    xp.topic = '';
+    renderExplore();
+  };
+  for (const button of $$('[data-profile-section]')) button.onclick = () => {
+    const settings = button.dataset.profileSection === 'settings';
+    $('#profile-progress').hidden = settings;
+    $('#settings-list').hidden = !settings;
+    for (const other of $$('[data-profile-section]')) other.setAttribute('aria-pressed', String(other === button));
+  };
   $('#open-lineup').onclick = openLineup;
   $('#open-quill').onclick = () => {
     const active = feed.items[feed.active]?.data;
@@ -2947,7 +2980,7 @@ function wireChrome() {
   $('section[data-view="library"] .lib-clear').onclick = () => { search.value = ''; applyLibrarySearch(); search.focus(); };
   const xs = $('#explore-search');
   // Explore search: typeahead while typing, recent and popular searches on focus, results on Enter.
-  xs.oninput = () => { $('section[data-view="explore"] .lib-clear').hidden = !xs.value; queueSuggestions(); };
+  xs.oninput = () => { if (!xs.value && xp.q) clearSearch(); $('section[data-view="explore"] .lib-clear').hidden = !xs.value; queueSuggestions(); };
   xs.onfocus = () => showSuggestions();
   xs.onkeydown = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); submitSearch(xs.value, 'enter'); }
@@ -3650,8 +3683,16 @@ function renderSettingsList() {
     ['install-card', '📲', 'Install the app', 'Full screen, from your home screen'],
     ['reset-card', '♻️', 'Start fresh', 'Reset your feed or everything'],
   ].filter(([id]) => id === 'worlds' || ($(`#${id}`) && !$(`#${id}`).hidden));
-  list.replaceChildren(...rows.map(([id, icon, title, sub]) => el('button', { type: 'button', class: 'set-row', onclick: () => (id === 'worlds' ? openWorldsPicker() : id === 'tune-card' ? (track('tune_open'), openTune()) : openSettingsCard(id, title)) },
-    el('span', { class: 'set-ic', 'aria-hidden': 'true' }, icon), el('span', { class: 'set-text' }, el('strong', {}, title), sub ? el('small', {}, sub) : null), el('span', { class: 'set-go', 'aria-hidden': 'true' }, '›'))));
+  const row = ([id, icon, title, sub]) => el('button', { type: 'button', class: 'set-row', onclick: () => (id === 'worlds' ? openWorldsPicker() : id === 'tune-card' ? (track('tune_open'), openTune()) : openSettingsCard(id, title)) },
+    el('span', { class: 'set-ic', 'aria-hidden': 'true' }, icon), el('span', { class: 'set-text' }, el('strong', {}, title), sub ? el('small', {}, sub) : null), el('span', { class: 'set-go', 'aria-hidden': 'true' }, '›'));
+  const groups = [
+    ['Learning', ['studies-card', 'worlds', 'tune-card', 'push-card']],
+    ['Account and access', ['account-card', 'credits-card', 'invite-card', 'install-card', 'reset-card']],
+  ];
+  list.replaceChildren(...groups.flatMap(([label, ids]) => {
+    const items = ids.map(id => rows.find(r => r[0] === id)).filter(Boolean);
+    return items.length ? [el('section', { class: 'settings-group' }, el('h2', {}, label), ...items.map(row))] : [];
+  }));
 }
 
 function openSettingsCard(id, title) {

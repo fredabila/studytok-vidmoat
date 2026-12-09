@@ -286,10 +286,15 @@
             <button type="button" class="lib-clear" aria-label="Clear search" hidden>×</button>
           </label>
           <div id="x-suggest" class="x-suggest" role="listbox" aria-label="Suggestions" hidden></div>
+          <nav id="explore-browse" class="section-switch" aria-label="Browse Explore">
+            <button type="button" data-browse="lessons" aria-pressed="true">Lessons</button>
+            <button type="button" data-browse="courses" aria-pressed="false">Courses</button>
+            <button type="button" data-browse="packs" aria-pressed="false">Study packs</button>
+          </nav>
           <div id="explore-filters" class="x-chips" role="group" aria-label="Filter by topic"></div>
         </div>
         <div id="explore-list" class="explore-list"></div>
-        <p class="fine">Anyone can add a pack: a Markdown file in the repo. <a href="https://github.com/fredabila/studytok-vidmoat/blob/main/content/README.md" target="_blank" rel="noopener noreferrer">How to submit one</a></p>
+        <p class="fine" id="pack-contribute" hidden>Anyone can add a pack: a Markdown file in the repo. <a href="https://github.com/fredabila/studytok-vidmoat/blob/main/content/README.md" target="_blank" rel="noopener noreferrer">How to submit one</a></p>
       </div>
     </section>
 
@@ -298,9 +303,15 @@
       <div class="page">
         <div class="page-top"><div class="page-head"><h1 class="page-title">Profile</h1><button type="button" class="refresh-btn" data-refresh="profile" aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg></button></div></div>
         <div id="profile-card" class="card profile-card"></div>
-        <div id="profile-tiles"></div>
-        <div id="learning-card" class="card learning-card" hidden></div>
-        <nav id="settings-list" class="settings-list" aria-label="Settings"></nav>
+        <nav class="section-switch" aria-label="Profile sections">
+          <button type="button" data-profile-section="progress" aria-pressed="true" aria-controls="profile-progress">Learning progress</button>
+          <button type="button" data-profile-section="settings" aria-pressed="false" aria-controls="settings-list">Settings</button>
+        </nav>
+        <section id="profile-progress" aria-label="Learning progress">
+          <div id="profile-tiles"></div>
+          <div id="learning-card" class="card learning-card" hidden></div>
+        </section>
+        <nav id="settings-list" class="settings-list" aria-label="Settings" hidden></nav>
         <!-- Settings cards live here and open in a sheet from the list above (app.js renderSettingsList). -->
         <div id="profile-drawer" hidden>
         <div id="credits-card" class="card"></div>
@@ -377,7 +388,8 @@
 
   <!-- ================================================================ Slide template -->
   <template id="slide-tpl">
-    <article class="slide" aria-roledescription="slide">
+    <article class="slide lesson-slide" aria-roledescription="slide">
+      <div class="film-slot">
       <div class="stage">
         <img class="poster" alt="" decoding="async">
         <div class="player-host"></div>
@@ -403,17 +415,20 @@
 
 
 
-        <footer class="meta">
           <button type="button" class="up-next" hidden><span class="un-k">Up next</span><span class="un-t"></span><span class="un-a" aria-hidden="true">↑</span></button>
+        <button type="button" class="gaps-chip" hidden><i>🫥</i><span></span></button>
+        <div class="progress" role="slider" aria-label="Chapters"><div class="bar"></div></div>
+      </div>
+      </div>
+        <footer class="meta">
           <div class="pills"><div class="unit-pill"><span class="dot"></span><span class="unit-text"></span></div><span class="fmt-badge"></span></div>
           <h2 class="title"></h2>
+          <p class="lesson-objective"></p>
+          <button type="button" class="lesson-notes-link" hidden>Lesson notes <span aria-hidden="true">↗</span></button>
           <p class="proof" hidden></p>
           <p class="credits"></p>
           <p class="next-note" hidden></p>
         </footer>
-        <button type="button" class="gaps-chip" hidden><i>🫥</i><span></span></button>
-        <div class="progress" role="slider" aria-label="Chapters"><div class="bar"></div></div>
-      </div>
       <div class="quiz" hidden>
         <p class="quiz-label">Quick check <span class="quiz-hint">· tap an answer to continue</span></p>
         <div class="quiz-options"></div>
