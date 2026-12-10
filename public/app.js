@@ -640,6 +640,8 @@ function wireGestures() {
   // Wheel / trackpad: exactly one slide per gesture; the gesture's trailing momentum is swallowed.
   let acc = 0, lockUntil = 0, lastWheel = 0;
   f.addEventListener('wheel', (e) => {
+    const panel = e.target.closest('.quiz, .meta');
+    if (panel && panel.scrollHeight > panel.clientHeight) return;
     e.preventDefault();
     const now = performance.now();
     const gap = now - lastWheel;
@@ -1204,7 +1206,12 @@ function renderSlide(item) {
   $$('.making-steps li', node).forEach((li, i) => { li.classList.toggle('done', i < stage); li.classList.toggle('on', i === stage && d.status === 'generating'); });
   $('.unit-text', node).textContent = unitLabel(d) + (d.subtopic ? ` · ${d.subtopic}` : '');
   $('.title', node).textContent = d.title || d.unit?.title || 'Preparing your lesson';
-  $('.lesson-objective', node).textContent = d.notes?.objective || d.hook || '';
+  const intro = [d.hook, d.notes?.objective].find(line => line && line !== d.title);
+  $('.lesson-objective', node).textContent = intro || '';
+  $('.cover-hook', node).textContent = d.hook || d.title || d.unit?.title || '';
+  const seconds = Math.ceil(d.duration);
+  $('.lesson-runtime', node).textContent = seconds > 0 && Number.isFinite(seconds)
+    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '';
   $('.lesson-notes-link', node).hidden = !d.notes;
   renderChannelChip(item);
   // Social proof, only from real counts and only once it means something.
@@ -1594,6 +1601,7 @@ function updateQuiz(item, time) {
   if (!q || q.from == null || q.reveal == null) { box.hidden = true; return; }
   const open = time >= q.from && time < q.reveal + (item.answered ? 2.5 : 0);
   if (open && box.hidden) {
+    $('.quiz-question', box).textContent = q.question || '';
     if (q.prediction) {
       box.dataset.prediction = 'true';
       $('.quiz-label', box).textContent = 'Your call';
@@ -1603,7 +1611,7 @@ function updateQuiz(item, time) {
     if (!item.quizShownAt) { item.quizShownAt = Date.now(); sendEvent(item.data.id, 'quiz_shown', { t: +time.toFixed(1) }); }
     if (!$('.quiz-options', box).childElementCount) {
       $('.quiz-options', box).replaceChildren(...q.options.map((opt, i) =>
-        el('button', { type: 'button', class: 'quiz-opt', 'aria-label': `${'ABC'[i]}. ${opt}`, onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), q.prediction ? '' : opt)));
+        el('button', { type: 'button', class: 'quiz-opt', 'aria-label': `${'ABC'[i]}. ${opt}`, onclick: () => answer(item, i) }, el('b', {}, 'ABC'[i]), el('span', { class: 'quiz-choice' }, opt))));
       $('.quiz-skip', box).onclick = () => { sendEvent(item.data.id, 'quiz_skip', { ms: Date.now() - (item.heldAt || item.quizShownAt || Date.now()) }); release(item); };
     }
   }
