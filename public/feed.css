@@ -194,3 +194,37 @@
 .course-name::after { content: ''; position: absolute; inset: 0; border-radius: 16px; }
 .browse-catalog .x-course .btn { position: relative; }
 .lesson-slide[data-status="ready"] .stage { background: radial-gradient(ellipse at top left, #38374a, #181926 70%); }
+
+/* The opening frame is also a readable cover while the player connects. */
+.cover-hook { display: none; }
+.lesson-slide[data-status="ready"]:not([data-loaded="true"]) .cover-hook:not(:empty) {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  display: block;
+  padding: 20% 7% 64px;
+  pointer-events: none;
+  background: linear-gradient(transparent, rgb(13 12 23 / .88) 52%);
+  color: white;
+  font: 780 clamp(20px, 3vh, 36px)/1.05 var(--sans);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.lesson-runtime { color: inherit; font: 650 11px/1 var(--mono); white-space: nowrap; }
+.lesson-runtime:empty { display: none; }
+.lesson-runtime::before { content: '· '; }
+.quiz[data-prediction="true"] .quiz-choice { display: none; }
+@media (max-width: 899px) {
+  .view-feed .lesson-slide {
+    background: radial-gradient(ellipse at 50% 20%, color-mix(in srgb,var(--accent) 24%,#211c32),var(--studio) 70%);
+  }
+  .view-feed .lesson-slide .title { font-family: var(--sans); font-weight: 750; }
+  .view-feed .lesson-slide .unit-pill { color: color-mix(in srgb,var(--accent) 55%,white); }
+  .view-feed .lesson-slide .quiz[data-prediction="true"] { transform: none; }
+}
+.quiz-question { display: none; }
+.lesson-slide[data-status="ready"]:not([data-loaded="true"]) .stage {
+  background:
+    url('/icons/quill.png') center 28% / min(36%, 142px) auto no-repeat,
+    radial-gradient(ellipse at 50% 20%, color-mix(in srgb,var(--accent) 60%,#35295c),#211d36 72%);
+}
